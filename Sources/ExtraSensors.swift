@@ -720,6 +720,58 @@ enum ChargingPowerReader {
     }
 }
 
+// MARK: - 充电监测管理器（供 ChargingView 仪表盘使用）
+
+/// 一次功率采样，供实时折线图使用
+struct PowerSample {
+    let date: Date
+    let inputWatts: Double?
+    let batteryWatts: Double?
+}
+
+final class ChargingPowerManager: ObservableObject {
+    @Published var info: ChargingPowerInfo?
+    @Published var history: [PowerSample] = []
+    /// 是否已完成至少一次读取（区分「读取中」与「未检测到」）
+    @Published var attempted = false
+
+    private var timer: Timer?
+    private let historyWindow: TimeInterval = 5 * 60  // 保留最近 5 分钟
+
+    func start() {
+        guard timer == nil else { return }
+        sample()
+        timer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
+            self?.sample()
+        }
+    }
+
+    func stop() {
+        timer?.invalidate()
+        timer = nil
+    }
+
+    private func sample() {
+        // AppleSmartBattery 兜底（额定功率等）+ HID 传感器主力填充
+        var current = ChargingPowerReader.read() ?? ChargingPowerInfo()
+        let hidOK = HIDPowerSensors.shared.fill(&current)
+        attempted = true
+        // 两个来源都无数据时 info 置空，界面显示「未检测到充电输入」
+        guard hidOK || current.adapterWatts != nil
+                || current.batteryVoltage != nil else {
+            info = nil
+            return
+        }
+        info = current
+        let now = Date()
+        history.append(PowerSample(date: now,
+                                   inputWatts: current.inputWatts,
+                                   batteryWatts: current.batteryWatts))
+        let cutoff = now.addingTimeInterval(-historyWindow)
+        history.removeAll { $0.date < cutoff }
+    }
+}
+
 // MARK: - 电池分组（充电详情在独立页）
 
 struct BatteryChargingSection: View {
