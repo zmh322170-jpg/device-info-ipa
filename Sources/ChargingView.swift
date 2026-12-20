@@ -718,7 +718,10 @@ struct ChargingDashboardView: View {
             if let w = samples[i].inputWatts { inputWh += w * dt }
             if let w = samples[i].batteryWatts { batteryWh += max(w, 0) * dt }
         }
-        let minutes = (samples.last?.date.timeIntervalSince(samples.first?.date) ?? 0) / 60
+        let minutes: Double = {
+            guard let first = samples.first, let last = samples.last else { return 0 }
+            return last.date.timeIntervalSince(first.date) / 60
+        }()
         return (inputWh, batteryWh, minutes)
     }
 
