@@ -24,6 +24,16 @@
 	<true/>
 	<key>NSMotionUsageDescription</key>
 	<string>用于读取气压计数据，在传感器页面显示气压和相对海拔变化。</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>用于在传感器页面显示 GPS 经纬度、海拔、速度和航向。</string>
+	<key>NSCameraUsageDescription</key>
+	<string>用于通过摄像头曝光参数估算环境光强弱，不拍摄或保存照片。</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>用于扫描局域网内在线设备，显示其 IP 地址。</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_http._tcp</string>
+	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
