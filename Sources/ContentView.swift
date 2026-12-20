@@ -43,6 +43,21 @@ final class NetworkMonitor: ObservableObject {
 // MARK: - 界面
 
 struct ContentView: View {
+    var body: some View {
+        TabView {
+            DeviceInfoView()
+                .tabItem {
+                    Label("设备信息", systemImage: "iphone")
+                }
+            SensorView()
+                .tabItem {
+                    Label("传感器", systemImage: "gyroscope")
+                }
+        }
+    }
+}
+
+struct DeviceInfoView: View {
     @Environment(\.colorScheme) private var colorScheme
     @StateObject private var network = NetworkMonitor()
     @State private var refreshID = UUID()
