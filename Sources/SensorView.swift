@@ -18,6 +18,7 @@ final class SensorManager: ObservableObject {
     // 气压（kPa）与相对海拔变化（米）
     @Published var pressure: Double?
     @Published var relativeAltitude: Double?
+    @Published var pressureHistory: [Double] = []
 
     @Published var accelAvailable = true
     @Published var gyroAvailable = true
@@ -83,6 +84,12 @@ final class SensorManager: ObservableObject {
                 guard let d = data else { return }
                 self?.pressure = d.pressure.doubleValue
                 self?.relativeAltitude = d.relativeAltitude.doubleValue
+                if let self {
+                    self.pressureHistory.append(d.pressure.doubleValue)
+                    if self.pressureHistory.count > 120 {
+                        self.pressureHistory.removeFirst(self.pressureHistory.count - 120)
+                    }
+                }
             }
         }
     }
@@ -113,8 +120,11 @@ struct SensorView: View {
                         if sensors.motionAvailable { attitudeSection }
                         if sensors.magnetAvailable || sensors.motionAvailable { magneticSection }
                         if sensors.altimeterAvailable { altimeterSection }
+                    CompassSection()
                     GPSSection()
                     AmbientLightSection()
+                    NoiseSection()
+                    StepSection()
                 }
                 .padding(16)
             }
@@ -211,6 +221,17 @@ struct SensorView: View {
     private var magneticSection: some View {
         GlassSection(title: "磁力计（µT）", icon: "magnet",
                      footer: "原始磁场数值，靠近磁铁或电器会明显变化。") {
+            if sensors.magnetic != nil {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(magneticTotalText)
+                        .font(.system(size: 36, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                    Text("总强度")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                }
+            }
             if let m = sensors.magnetic {
                 GlassRow(icon: "magnet", title: "X", value: fmt(m.x, digits: 1), tint: .red)
                 GlassDivider()
@@ -232,6 +253,14 @@ struct SensorView: View {
             if sensors.relativeAltitude != nil {
                 GlassDivider()
                 GlassRow(icon: "mountain.2", title: "相对海拔变化", value: altitudeText, tint: .teal)
+            }
+            if sensors.pressureHistory.count >= 2 {
+                PressureTrendChart(samples: sensors.pressureHistory)
+                    .frame(height: 70)
+                    .padding(.top, 4)
+                Text("气压趋势（本页打开以来）")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
         }
     }

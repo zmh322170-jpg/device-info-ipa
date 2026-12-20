@@ -73,12 +73,14 @@ struct HardwareView: View {
             ScrollView {
                 LazyVStack(spacing: 12) {
                     cpuHeroCard
+                    SpecsSection()
                     processorSection
                     memorySection
                     BatteryChargingSection()
                     storageSection
                     screenSection
                     thermalSection
+                    HardwareTestSection()
                     copyButton
                 }
                 .padding(16)

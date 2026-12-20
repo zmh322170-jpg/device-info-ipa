@@ -370,6 +370,8 @@ struct ChargingPowerInfo {
     var rawCurrentCapacity: Int?  // mAh
     var isCharging: Bool?
     var externalConnected: Bool?
+    var pdProfiles: [(volts: Double, amps: Double)] = []  // USB-PD 协商档位
+    var adapterFamily: Int?
     // HID 传感器（v1.4 主力数据源）
     var inputVoltage: Double?     // USB-C 输入电压 V
     var inputCurrent: Double?     // USB-C 输入电流 A
@@ -622,6 +624,20 @@ enum ChargingPowerReader {
             if let ma = (adapter["Current"] as? NSNumber)?.doubleValue {
                 info.adapterCurrent = ma / 1000.0
                 found = true
+            }
+            if let family = (adapter["FamilyCode"] as? NSNumber)?.intValue {
+                info.adapterFamily = family
+            }
+            // USB-PD 档位菜单：UsbHvcMenu 每项含 MaxVoltage(mV)/MaxCurrent(mA)
+            if let menu = adapter["UsbHvcMenu"] as? [NSDictionary] {
+                for item in menu {
+                    if let mv = (item["MaxVoltage"] as? NSNumber)?.doubleValue,
+                       let ma = (item["MaxCurrent"] as? NSNumber)?.doubleValue,
+                       mv > 0, ma > 0 {
+                        info.pdProfiles.append((mv / 1000.0, ma / 1000.0))
+                    }
+                }
+                if !info.pdProfiles.isEmpty { found = true }
             }
         }
         if let mv = (props["Voltage"] as? NSNumber)?.doubleValue {
