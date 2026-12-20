@@ -15,35 +15,59 @@ final class PublicIPManager: ObservableObject {
         guard !loading else { return }
         loading = true
         statusText = "获取中…"
-        guard let url = URL(string: "https://ipapi.co/json/") else {
+        // 多接口依次尝试（ipapi.co 国内常被墙，放最后兜底）
+        let endpoints = [
+            "https://ipwho.is/",
+            "https://api.ip.sb/geoip",
+            "https://ipapi.co/json/",
+            "https://api.ipify.org?format=json",
+        ]
+        tryEndpoint(endpoints, index: 0)
+    }
+
+    private func tryEndpoint(_ endpoints: [String], index: Int) {
+        guard index < endpoints.count, let url = URL(string: endpoints[index]) else {
             loading = false
-            statusText = "获取失败"
+            statusText = "获取失败，可重试"
             return
         }
         var request = URLRequest(url: url)
-        request.timeoutInterval = 10
-        request.setValue("DeviceInfo/1.3", forHTTPHeaderField: "User-Agent")
+        request.timeoutInterval = 8
+        request.setValue("DeviceInfo/1.4", forHTTPHeaderField: "User-Agent")
         URLSession.shared.dataTask(with: request) { [weak self] data, _, error in
             DispatchQueue.main.async {
                 guard let self else { return }
-                self.loading = false
                 guard error == nil, let data,
                       let json = try? JSONSerialization.jsonObject(with: data)
                         as? [String: Any],
-                      let ip = json["ip"] as? String else {
-                    self.statusText = "获取失败，可重试"
+                      let ip = json["ip"] as? String, !ip.isEmpty,
+                      (json["success"] as? Bool) != false else {
+                    self.tryEndpoint(endpoints, index: index + 1)
                     return
                 }
+                self.loading = false
                 self.ip = ip
-                let parts = ["country_name", "region", "city"]
-                    .compactMap { json[$0] as? String }
+                // ipwho.is: country/region/city + connection.isp
+                // ip.sb: country/region/city + isp/organization
+                // ipapi.co: country_name/region/city + org
+                let country = (json["country"] as? String)
+                    ?? (json["country_name"] as? String)
+                let parts = [country, json["region"] as? String,
+                             json["city"] as? String]
+                    .compactMap { $0 }
                     .filter { !$0.isEmpty }
                 self.locationText = parts.isEmpty ? "未知" : parts.joined(separator: " · ")
-                self.orgText = (json["org"] as? String) ?? "未知"
+                let connection = json["connection"] as? [String: Any]
+                self.orgText = (connection?["isp"] as? String)
+                    ?? (json["isp"] as? String)
+                    ?? (json["organization"] as? String)
+                    ?? (json["org"] as? String)
+                    ?? "未知"
                 self.statusText = "已获取"
             }
         }.resume()
     }
+
 }
 
 // MARK: - 局域网扫描
@@ -246,7 +270,7 @@ struct NetworkView: View {
         } header: {
             Text("公网 IP")
         } footer: {
-            Text("通过 ipapi.co 查询，归属地为 IP 数据库结果，可能与实际位置有偏差。")
+            Text("通过公开 IP 接口查询（多接口自动切换），归属地为 IP 数据库结果，可能与实际位置有偏差。")
         }
     }
 

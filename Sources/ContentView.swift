@@ -176,7 +176,6 @@ struct DeviceInfoView: View {
             row("wifi", "连接类型", network.connectionText)
             row("network", "Wi-Fi IP", DeviceInfo.ipAddress(interface: "en0") ?? "未连接")
             row("antenna.radiowaves.left.and.right", "蜂窝 IP", DeviceInfo.ipAddress(interface: "pdp_ip0") ?? "未连接")
-            row("simcard", "运营商", DeviceInfo.carrierText)
             row("cellularbars", "蜂窝网络", DeviceInfo.radioTechText)
             if network.isExpensive {
                 row("exclamationmark.triangle", "计费网络", "是（流量可能计费）")
