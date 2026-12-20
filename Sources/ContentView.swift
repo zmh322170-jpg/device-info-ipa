@@ -64,6 +64,7 @@ struct ContentView: View {
 struct HardwareView: View {
     @Environment(\.colorScheme) private var colorScheme
     @StateObject private var cpu = CPUUsageManager()
+    @StateObject private var chipPower = ChargingPowerManager()
     @StateObject private var network = NetworkMonitor()
     @State private var refreshID = UUID()
     @State private var copied = false
@@ -79,7 +80,7 @@ struct HardwareView: View {
                     BatteryChargingSection()
                     storageSection
                     screenSection
-                    thermalSection
+                    chipTemperatureSection
                     HardwareTestSection()
                     copyButton
                 }
@@ -95,8 +96,8 @@ struct HardwareView: View {
             }
             .refreshable { refreshID = UUID() }
         }
-        .onAppear { cpu.start() }
-        .onDisappear { cpu.stop() }
+        .onAppear { cpu.start(); chipPower.start() }
+        .onDisappear { cpu.stop(); chipPower.stop() }
     }
 
     private var cpuHeroCard: some View {
@@ -177,10 +178,57 @@ struct HardwareView: View {
         }
     }
 
-    private var thermalSection: some View {
-        GlassSection(title: "散热", icon: "thermometer.medium") {
+    /// 芯片温度：从 HID 温度传感器挑 CPU/GPU/SoC 相关键（电池温度在充电页，不重复）
+    private var chipSensors: [TempSensorReading] {
+        (chipPower.info?.temperatureSensors ?? [])
+            .filter { Self.isChipSensor($0) }
+            .sorted { $0.value > $1.value }
+    }
+
+    private static func isChipSensor(_ sensor: TempSensorReading) -> Bool {
+        let name = sensor.name.lowercased()
+        // 先排除非芯片类（电池/充电/相机/射频/无线线圈/存储/屏幕/机身）
+        let excluded = ["battery", "batt", "gauge", "gas", "cell", "pack",
+                        "charger", "chg", "tcpm", "usb", "vbus", "tq0",
+                        "cam", "modem", "baseband", "wifi", "antenna",
+                        "cellular", "nfc", "uwb", "radio", "wlc", "coil",
+                        "magsafe", "wireless", "nand", "ssd", "flash", "nvme",
+                        "display", "lcd", "oled", "backlight",
+                        "skin", "chassis", "enclosure", "front", "back", "rear"]
+        if excluded.contains(where: { name.contains($0) }) { return false }
+        let chipKeys = ["cpu", "gpu", "soc", "tdie", "tcal", "ane", "pmu",
+                        "die", "pacc", "eacc", "isp", "mtr", "pmgr", "amc", "odts"]
+        return chipKeys.contains { name.contains($0) }
+    }
+
+    private static func chipLabel(_ sensor: TempSensorReading) -> String {
+        let name = sensor.name.lowercased()
+        if name.contains("gpu") { return "GPU · \(sensor.name)" }
+        if name.contains("cpu") || name.contains("pacc") || name.contains("eacc") {
+            return "CPU · \(sensor.name)"
+        }
+        if name.contains("ane") { return "神经引擎 · \(sensor.name)" }
+        return sensor.key.isEmpty ? sensor.name : "\(sensor.name) · \(sensor.key)"
+    }
+
+    private var chipTemperatureSection: some View {
+        GlassSection(title: "芯片温度", icon: "thermometer.medium") {
             GlassRow(icon: "thermometer.medium", title: "热状态",
                      value: DeviceInfo.thermalStateText, tint: .orange)
+            if let hottest = chipSensors.first {
+                GlassDivider()
+                GlassRow(icon: "cpu", title: "芯片最高温",
+                         value: String(format: "%.1f °C", hottest.value),
+                         tint: .red)
+            }
+            ForEach(chipSensors) { sensor in
+                GlassDivider()
+                GlassRow(icon: "thermometer.medium",
+                         title: Self.chipLabel(sensor),
+                         value: String(format: "%.1f °C", sensor.value),
+                         tint: sensor.value >= 45 ? .red
+                             : (sensor.value >= 38 ? .orange : .green))
+            }
         }
     }
 
@@ -245,6 +293,7 @@ struct DeviceInfoView: View {
         NavigationStack {
             ScrollView {
                 LazyVStack(spacing: 12) {
+                    BatteryHeroCard()
                     deviceSection
                     systemSection
                 }
@@ -294,6 +343,56 @@ struct DeviceInfoView: View {
         }
     }
 
+}
+
+
+// MARK: - 设备页顶部电量环大卡片
+
+struct BatteryHeroCard: View {
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 10)) { _ in
+            HStack(spacing: 18) {
+                batteryRing
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("电量")
+                        .font(.title2.bold())
+                    Text(DeviceInfo.batteryStateText)
+                        .font(.subheadline).foregroundStyle(.secondary)
+                    Text(ProcessInfo.processInfo.isLowPowerModeEnabled
+                         ? "低电量模式已开启" : "低电量模式未开启")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
+            .padding(20)
+            .glassCard(cornerRadius: 20)
+        }
+    }
+
+    private var batteryRing: some View {
+        let level = DeviceInfo.batteryLevelValue
+        let fraction = level >= 0 ? Double(level) : 0
+        let tint: Color = fraction <= 0.2 ? .red
+            : (DeviceInfo.isCharging ? .green : .blue)
+        return ZStack {
+            Circle().stroke(Color.primary.opacity(0.12), lineWidth: 9)
+            Circle()
+                .trim(from: CGFloat(0),
+                      to: CGFloat(min(max(fraction, 0), 1)))
+                .stroke(tint,
+                        style: StrokeStyle(lineWidth: 9, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+                .animation(.easeInOut(duration: 0.4), value: fraction)
+            VStack(spacing: 0) {
+                Text(DeviceInfo.batteryLevelText)
+                    .font(.headline).monospacedDigit()
+                Image(systemName: DeviceInfo.isCharging
+                      ? "bolt.fill" : "battery.100")
+                    .font(.caption).foregroundStyle(tint)
+            }
+        }
+        .frame(width: 80, height: 80)
+    }
 }
 
 // MARK: - 数据读取

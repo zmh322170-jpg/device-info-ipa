@@ -404,7 +404,11 @@ struct MWLegendDot: View {
     }
 }
 
-// MARK: - 充电仪表盘（结构与 MiniWatts Dashboard 一致）
+// MARK: - 充电页（套 MiniWatts 原版多页签：仪表盘 / 温度 / 充电头）
+//
+// MiniWatts 原版 RootView 是 TabView 多页签（Power / Thermal / Adapter …）。
+// 本 App 外层已有五页签，嵌套 TabView 会与外层底部栏冲突，
+// 故用自定义底部页签栏实现同样的三页切换效果，内容不再上下滑合并。
 
 struct ChargingDashboardView: View {
     @StateObject private var power = ChargingPowerManager()
@@ -429,28 +433,56 @@ struct ChargingDashboardView: View {
         return max(info?.adapterWatts ?? 30, 5)
     }
 
+    enum MWTab: String, CaseIterable {
+        case dashboard = "仪表盘"
+        case thermal = "温度"
+        case adapter = "充电头"
+
+        var icon: String {
+            switch self {
+            case .dashboard: return "bolt.fill"
+            case .thermal: return "thermometer.medium"
+            case .adapter: return "powerplug.fill"
+            }
+        }
+    }
+
+    @State private var tab: MWTab = .dashboard
+
     var body: some View {
         ScrollView {
             LazyVStack(spacing: 14) {
-                heroPanel
-                batteryPanel
-                adapterPanel
-                breakdownPanel
-                livePanel
-                sessionPanel
-                if let sensors = info?.temperatureSensors, !sensors.isEmpty {
-                    temperaturePanel(sensors)
+                switch tab {
+                case .dashboard:
+                    heroPanel
+                    batteryPanel
+                    breakdownPanel
+                    livePanel
+                    sessionPanel
+                    Text("功率为手机端实测输入；个别机型输入电流传感器只测一路，数值可能偏低。")
+                        .font(.caption2)
+                        .foregroundStyle(Color.mwMuted)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 8)
+                case .thermal:
+                    if let sensors = info?.temperatureSensors, !sensors.isEmpty {
+                        temperaturePanel(sensors)
+                    } else {
+                        emptyPanel("暂无温度传感器读数")
+                    }
+                case .adapter:
+                    if hasAdapterInfo {
+                        adapterPanel
+                    } else {
+                        emptyPanel("未检测到充电头信息，插上充电线后自动显示")
+                    }
                 }
-                Text("功率为手机端实测输入；个别机型输入电流传感器只测一路，数值可能偏低。")
-                    .font(.caption2)
-                    .foregroundStyle(Color.mwMuted)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 8)
             }
             .padding(.horizontal, 16)
             .padding(.top, 4)
             .padding(.bottom, 24)
         }
+        .safeAreaInset(edge: .bottom) { innerTabBar }
         .background {
             ZStack {
                 LinearGradient(colors: [.mwCanvasTop, .mwCanvas],
@@ -462,13 +494,61 @@ struct ChargingDashboardView: View {
             }
             .ignoresSafeArea()
         }
-        .navigationTitle("充电监测")
+        .navigationTitle(tab.rawValue)
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
             UIDevice.current.isBatteryMonitoringEnabled = true
             power.start()
         }
         .onDisappear { power.stop() }
+    }
+
+
+    private var hasAdapterInfo: Bool {
+        guard let info else { return false }
+        return info.adapterWatts != nil || !info.pdProfiles.isEmpty
+            || info.inputVoltage != nil || info.wirelessVoltage != nil
+    }
+
+    private func emptyPanel(_ text: String) -> some View {
+        MWPanel {
+            HStack(spacing: 10) {
+                Image(systemName: "info.circle").foregroundStyle(Color.mwMuted)
+                Text(text).font(.caption).foregroundStyle(Color.mwMuted)
+            }
+        }
+    }
+
+    /// MiniWatts 原版底部页签的等效实现（自定义栏，避免嵌套 TabView 冲突）
+    private var innerTabBar: some View {
+        HStack(spacing: 4) {
+            ForEach(MWTab.allCases, id: \.self) { item in
+                Button {
+                    withAnimation(.easeInOut(duration: 0.18)) { tab = item }
+                } label: {
+                    VStack(spacing: 2) {
+                        Image(systemName: item.icon)
+                            .font(.system(size: 17, weight: .semibold))
+                        Text(item.rawValue)
+                            .font(.system(size: 10, weight: .semibold, design: .rounded))
+                    }
+                    .foregroundStyle(tab == item ? Color.mwAccent : Color.mwMuted)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 7)
+                    .background(
+                        Capsule().fill(tab == item
+                                       ? Color.mwAccent.opacity(0.16)
+                                       : Color.clear))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(5)
+        .background(Capsule().fill(Color.mwCard))
+        .overlay(Capsule().strokeBorder(Color.mwCardStroke, lineWidth: 1))
+        .shadow(color: .black.opacity(0.10), radius: 12, y: 4)
+        .padding(.horizontal, 28)
+        .padding(.bottom, 6)
     }
 
     // MARK: Hero
