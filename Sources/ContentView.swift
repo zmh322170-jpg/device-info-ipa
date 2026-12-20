@@ -112,7 +112,7 @@ struct ContentView: View {
             Circle()
                 .stroke(Color.secondary.opacity(0.2), lineWidth: 8)
             Circle()
-                .trim(from: 0, to: max(level, 0))
+                .trim(from: CGFloat(0), to: CGFloat(max(level, 0)))
                 .stroke(batteryColor(level), style: StrokeStyle(lineWidth: 8, lineCap: .round))
                 .rotationEffect(.degrees(-90))
             VStack(spacing: 0) {
