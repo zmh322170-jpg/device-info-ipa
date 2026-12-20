@@ -105,12 +105,12 @@ struct SensorView: View {
     var body: some View {
         NavigationStack {
             List {
-                levelSection
-                accelSection
-                gyroSection
-                attitudeSection
-                magneticSection
-                altimeterSection
+                if sensors.motionAvailable { levelSection }
+                if sensors.accelAvailable { accelSection }
+                if sensors.gyroAvailable { gyroSection }
+                if sensors.motionAvailable { attitudeSection }
+                if sensors.magnetAvailable || sensors.motionAvailable { magneticSection }
+                if sensors.altimeterAvailable { altimeterSection }
                 GPSSection()
                 AmbientLightSection()
             }
@@ -130,8 +130,12 @@ struct SensorView: View {
                 Spacer()
             }
             .padding(.vertical, 8)
-            row("angle", "左右倾斜 roll", attitudeText(sensors.attitude?.roll))
-            row("angle", "前后倾斜 pitch", attitudeText(sensors.attitude?.pitch))
+            if let roll = sensors.attitude?.roll {
+                row("angle", "左右倾斜 roll", attitudeText(roll))
+            }
+            if let pitch = sensors.attitude?.pitch {
+                row("angle", "前后倾斜 pitch", attitudeText(pitch))
+            }
         } header: {
             Text("气泡水平仪")
         } footer: {
@@ -180,49 +184,41 @@ struct SensorView: View {
 
     private var accelSection: some View {
         Section("加速度计（g）") {
-            if sensors.accelAvailable {
-                row("move.3d", "X", fmt(sensors.accel?.x))
-                row("move.3d", "Y", fmt(sensors.accel?.y))
-                row("move.3d", "Z", fmt(sensors.accel?.z))
-            } else {
-                unavailableRow
+            if let a = sensors.accel {
+                row("move.3d", "X", fmt(a.x))
+                row("move.3d", "Y", fmt(a.y))
+                row("move.3d", "Z", fmt(a.z))
             }
         }
     }
 
     private var gyroSection: some View {
         Section("陀螺仪（rad/s）") {
-            if sensors.gyroAvailable {
-                row("gyroscope", "X", fmt(sensors.gyro?.x))
-                row("gyroscope", "Y", fmt(sensors.gyro?.y))
-                row("gyroscope", "Z", fmt(sensors.gyro?.z))
-            } else {
-                unavailableRow
+            if let g = sensors.gyro {
+                row("gyroscope", "X", fmt(g.x))
+                row("gyroscope", "Y", fmt(g.y))
+                row("gyroscope", "Z", fmt(g.z))
             }
         }
     }
 
     private var attitudeSection: some View {
         Section("设备姿态（度）") {
-            if sensors.motionAvailable {
-                row("rotate.3d", "横滚 roll", attitudeText(sensors.attitude?.roll))
-                row("rotate.3d", "俯仰 pitch", attitudeText(sensors.attitude?.pitch))
-                row("rotate.3d", "偏航 yaw", attitudeText(sensors.attitude?.yaw))
-            } else {
-                unavailableRow
+            if let a = sensors.attitude {
+                row("rotate.3d", "横滚 roll", attitudeText(a.roll))
+                row("rotate.3d", "俯仰 pitch", attitudeText(a.pitch))
+                row("rotate.3d", "偏航 yaw", attitudeText(a.yaw))
             }
         }
     }
 
     private var magneticSection: some View {
         Section {
-            if sensors.magnetAvailable || sensors.motionAvailable {
-                row("magnet", "X", fmt(sensors.magnetic?.x, digits: 1))
-                row("magnet", "Y", fmt(sensors.magnetic?.y, digits: 1))
-                row("magnet", "Z", fmt(sensors.magnetic?.z, digits: 1))
+            if let m = sensors.magnetic {
+                row("magnet", "X", fmt(m.x, digits: 1))
+                row("magnet", "Y", fmt(m.y, digits: 1))
+                row("magnet", "Z", fmt(m.z, digits: 1))
                 row("magnet", "总强度", magneticTotalText)
-            } else {
-                unavailableRow
             }
         } header: {
             Text("磁力计（µT）")
@@ -233,11 +229,11 @@ struct SensorView: View {
 
     private var altimeterSection: some View {
         Section {
-            if sensors.altimeterAvailable {
+            if sensors.pressure != nil {
                 row("gauge.medium", "气压", pressureText)
+            }
+            if sensors.relativeAltitude != nil {
                 row("mountain.2", "相对海拔变化", altitudeText)
-            } else {
-                unavailableRow
             }
         } header: {
             Text("气压计")
@@ -247,10 +243,6 @@ struct SensorView: View {
     }
 
     // MARK: 辅助
-
-    private var unavailableRow: some View {
-        row("exclamationmark.triangle", "状态", "不可用")
-    }
 
     private func row(_ icon: String, _ title: String, _ value: String) -> some View {
         HStack {
@@ -263,30 +255,27 @@ struct SensorView: View {
         }
     }
 
-    private func fmt(_ value: Double?, digits: Int = 3) -> String {
-        guard let value else { return "读取中…" }
-        return String(format: "%.\(digits)f", value)
+    private func fmt(_ value: Double, digits: Int = 3) -> String {
+        String(format: "%.\(digits)f", value)
     }
 
-    private func attitudeText(_ value: Double?) -> String {
-        guard sensors.motionAvailable else { return "不可用" }
-        guard let value else { return "读取中…" }
-        return String(format: "%.1f°", value)
+    private func attitudeText(_ value: Double) -> String {
+        String(format: "%.1f°", value)
     }
 
     private var magneticTotalText: String {
-        guard let m = sensors.magnetic else { return "读取中…" }
+        guard let m = sensors.magnetic else { return "" }
         let total = (m.x * m.x + m.y * m.y + m.z * m.z).squareRoot()
         return String(format: "%.1f µT", total)
     }
 
     private var pressureText: String {
-        guard let pressure = sensors.pressure else { return "读取中…" }
+        guard let pressure = sensors.pressure else { return "" }
         return String(format: "%.2f kPa", pressure)
     }
 
     private var altitudeText: String {
-        guard let altitude = sensors.relativeAltitude else { return "读取中…" }
+        guard let altitude = sensors.relativeAltitude else { return "" }
         return String(format: "%+.2f 米", altitude)
     }
 

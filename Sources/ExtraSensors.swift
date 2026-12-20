@@ -90,11 +90,19 @@ struct GPSSection: View {
             if let loc = gps.location {
                 row("location", "纬度", String(format: "%.6f", loc.coordinate.latitude))
                 row("location", "经度", String(format: "%.6f", loc.coordinate.longitude))
-                row("mountain.2", "海拔", String(format: "%.1f 米", loc.altitude))
-                row("speedometer", "速度", speedText(loc.speed))
-                row("scope", "水平精度", loc.horizontalAccuracy >= 0
-                    ? String(format: "±%.1f 米", loc.horizontalAccuracy) : "未知")
-                row("safari", "航向", headingText)
+                if loc.verticalAccuracy >= 0 {
+                    row("mountain.2", "海拔", String(format: "%.1f 米", loc.altitude))
+                }
+                if loc.speed >= 0 {
+                    row("speedometer", "速度", speedText(loc.speed))
+                }
+                if loc.horizontalAccuracy >= 0 {
+                    row("scope", "水平精度",
+                        String(format: "±%.1f 米", loc.horizontalAccuracy))
+                }
+                if gps.heading != nil {
+                    row("safari", "航向", headingText)
+                }
             } else {
                 row("location.slash", "状态", gps.statusText)
             }
@@ -396,6 +404,7 @@ struct ChargingPowerInfo {
     var hottestTempC: Double?     // 最高温度传感器
     var hottestTempName: String?
     var sensorCount: Int = 0
+    var temperatureSensors: [TempSensorReading] = []
 
     var inputWatts: Double? {
         if let v = inputVoltage, let a = inputCurrent, v > 0.5 { return v * a }
@@ -417,6 +426,13 @@ struct ChargingPowerInfo {
     }
 }
 
+
+struct TempSensorReading: Identifiable {
+    let name: String
+    let key: String
+    let value: Double
+    var id: String { key.isEmpty ? name : key }
+}
 
 // MARK: - HID 电源/温度传感器（参考 MiniWatts 开源项目 Apache-2.0 的读取方法）
 //
@@ -515,7 +531,7 @@ final class HIDPowerSensors {
         // 同键/同名重复服务（iOS 27 双份发布）只取第一个有限值
         var byKey: [String: Double] = [:]
         var byName: [String: Double] = [:]
-        var temps: [(name: String, value: Double)] = []
+        var temps: [(name: String, key: String, value: Double)] = []
         var count = 0
         for service in services {
             guard let event = copyEvent(service.ref, service.eventType, 0, 0)?
@@ -526,7 +542,10 @@ final class HIDPowerSensors {
             if !service.key.isEmpty, byKey[service.key] == nil { byKey[service.key] = value }
             if byName[service.name] == nil { byName[service.name] = value }
             if service.usage == 5, (-40.0...150.0).contains(value) {
-                temps.append((service.name, value))
+                let dup = temps.contains {
+                    (!service.key.isEmpty && $0.key == service.key) || $0.name == service.name
+                }
+                if !dup { temps.append((service.name, service.key, value)) }
             }
         }
         guard count > 0 else { return false }
@@ -550,8 +569,12 @@ final class HIDPowerSensors {
             info.temperatureC = batteryTemps[batteryTemps.count / 2]
         }
         info.chargerTempC = temps.first {
-            $0.name.contains("TQ0j") || $0.name.contains("TQ0d")
+            $0.key == "TQ0j" || $0.key == "TQ0d"
+                || $0.name.contains("TQ0j") || $0.name.contains("TQ0d")
         }?.value
+        info.temperatureSensors = temps
+            .map { TempSensorReading(name: $0.name, key: $0.key, value: $0.value) }
+            .sorted { $0.value > $1.value }
         if let hottest = temps.max(by: { $0.value < $1.value }) {
             info.hottestTempC = hottest.value
             info.hottestTempName = hottest.name
@@ -697,121 +720,48 @@ enum ChargingPowerReader {
     }
 }
 
-// MARK: - 电池与充电分组（定时刷新）
-
-final class ChargingPowerManager: ObservableObject {
-    @Published var info: ChargingPowerInfo?
-    @Published var attempted = false
-
-    private var timer: Timer?
-
-    func start() {
-        guard timer == nil else { return }
-        refresh()
-        timer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
-            self?.refresh()
-        }
-    }
-
-    func stop() {
-        timer?.invalidate()
-        timer = nil
-    }
-
-    private func refresh() {
-        // IOKit 读取很快，但放后台避免卡界面
-        DispatchQueue.global(qos: .utility).async { [weak self] in
-            var result = ChargingPowerReader.read() ?? ChargingPowerInfo()
-            let hidOK = HIDPowerSensors.shared.fill(&result)
-            let registryUseful = result.cycleCount != nil || result.adapterWatts != nil
-                || result.temperatureC != nil || result.batteryVoltage != nil
-            let final: ChargingPowerInfo? = (hidOK || registryUseful) ? result : nil
-            let result2 = final
-            DispatchQueue.main.async {
-                self?.info = result2
-                self?.attempted = true
-            }
-        }
-    }
-}
+// MARK: - 电池分组（充电详情在独立页）
 
 struct BatteryChargingSection: View {
-    @StateObject private var power = ChargingPowerManager()
-
     var body: some View {
         Section {
-            row("battery.100", "电量", DeviceInfo.batteryLevelText)
-            row("bolt", "状态", DeviceInfo.batteryStateText)
+            if DeviceInfo.batteryLevelValue >= 0 {
+                row("battery.100", "电量", DeviceInfo.batteryLevelText)
+            }
+            if DeviceInfo.batteryStateText != "未知" {
+                row("bolt", "状态", DeviceInfo.batteryStateText)
+            }
             row("battery.25", "低电量模式",
                 ProcessInfo.processInfo.isLowPowerModeEnabled ? "已开启" : "未开启")
-            powerRows
+            NavigationLink {
+                ChargingDashboardView()
+            } label: {
+                HStack(spacing: 12) {
+                    ZStack {
+                        Circle()
+                            .fill(LinearGradient(
+                                colors: [.green, .teal],
+                                startPoint: .topLeading, endPoint: .bottomTrailing))
+                            .frame(width: 40, height: 40)
+                        Image(systemName: "bolt.fill")
+                            .foregroundStyle(.white)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("充电监测")
+                            .font(.headline)
+                        Text("实时功率 · 电压电流 · 温度")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                }
+                .padding(.vertical, 4)
+            }
         } header: {
-            Text("电池与充电")
+            Text("电池")
         } footer: {
-            Text("电量按 5% 步进显示。充电电压/电流/温度通过 HID 传感器读取；循环次数、健康度等系统过滤，读不到显示不可用。个别机型输入电流传感器只测一路，功率可能偏低。")
+            Text("电量按 5% 步进显示。")
         }
-        .onAppear { power.start() }
-        .onDisappear { power.stop() }
-    }
-
-    @ViewBuilder
-    private var powerRows: some View {
-        if let info = power.info {
-            row("bolt.fill", "充电输入功率", wattsText(info.inputWatts))
-            row("bolt.horizontal", "充电输入电压",
-                voltsText(info.inputVoltage ?? info.wirelessVoltage))
-            row("bolt.horizontal", "充电输入电流",
-                ampsText(info.inputCurrent ?? info.wirelessCurrent))
-            if let rated = info.adapterWatts {
-                row("bolt", "充电头额定功率", wattsText(rated))
-            }
-            row("waveform.path.ecg", "电池电压", voltsText(info.batteryVoltage))
-            row("waveform.path.ecg", "电池电流", ampsText(info.batteryCurrent))
-            row("bolt.fill", "电池功率", wattsText(info.batteryWatts))
-            row("thermometer.medium", "电池温度", tempText(info.temperatureC))
-            if info.chargerTempC != nil {
-                row("thermometer.high", "充电芯片温度", tempText(info.chargerTempC))
-            }
-            if let hottest = info.hottestTempC {
-                row("thermometer.high", "最高温度传感器",
-                    tempText(hottest) + (info.hottestTempName.map { "（\($0)）" } ?? ""))
-            }
-            row("arrow.triangle.2.circlepath", "循环次数",
-                info.cycleCount.map { "\($0) 次" } ?? "不可用")
-            row("battery.100", "设计容量",
-                info.designCapacity.map { "\($0) mAh" } ?? "不可用")
-            row("battery.100", "当前满充容量",
-                (info.nominalCapacity ?? info.rawMaxCapacity)
-                    .map { "\($0) mAh" } ?? "不可用")
-            if let current = info.rawCurrentCapacity {
-                row("battery.50", "当前电量容量", "\(current) mAh")
-            }
-            row("heart.text.square", "健康度（估算）",
-                info.healthPercent.map { String(format: "%.1f%%", $0) } ?? "不可用")
-        } else {
-            row("bolt.slash", "充电功率",
-                power.attempted ? "不可用（需私有权限）" : "读取中…")
-            row("thermometer.medium", "电池温度",
-                power.attempted ? "不可用" : "读取中…")
-            row("arrow.triangle.2.circlepath", "循环次数",
-                power.attempted ? "不可用" : "读取中…")
-        }
-    }
-
-    private func wattsText(_ value: Double?) -> String {
-        value.map { String(format: "%.1f W", $0) } ?? "不可用"
-    }
-
-    private func voltsText(_ value: Double?) -> String {
-        value.map { String(format: "%.2f V", $0) } ?? "不可用"
-    }
-
-    private func ampsText(_ value: Double?) -> String {
-        value.map { String(format: "%.2f A", $0) } ?? "不可用"
-    }
-
-    private func tempText(_ value: Double?) -> String {
-        value.map { String(format: "%.1f °C", $0) } ?? "不可用"
     }
 
     private func row(_ icon: String, _ title: String, _ value: String) -> some View {

@@ -167,16 +167,24 @@ struct DeviceInfoView: View {
             row("iphone.gen3", "型号", DeviceInfo.modelName)
             row("barcode", "型号标识", DeviceInfo.machineIdentifier)
             row("gearshape", "系统", "\(UIDevice.current.systemName) \(UIDevice.current.systemVersion)")
-            row("rotate.right", "朝向", DeviceInfo.orientationText)
+            if DeviceInfo.orientationText != "未知" {
+                row("rotate.right", "朝向", DeviceInfo.orientationText)
+            }
         }
     }
 
     private var networkSection: some View {
         Section("网络") {
             row("wifi", "连接类型", network.connectionText)
-            row("network", "Wi-Fi IP", DeviceInfo.ipAddress(interface: "en0") ?? "未连接")
-            row("antenna.radiowaves.left.and.right", "蜂窝 IP", DeviceInfo.ipAddress(interface: "pdp_ip0") ?? "未连接")
-            row("cellularbars", "蜂窝网络", DeviceInfo.radioTechText)
+            if let wifiIP = DeviceInfo.ipAddress(interface: "en0") {
+                row("network", "Wi-Fi IP", wifiIP)
+            }
+            if let cellIP = DeviceInfo.ipAddress(interface: "pdp_ip0") {
+                row("antenna.radiowaves.left.and.right", "蜂窝 IP", cellIP)
+            }
+            if DeviceInfo.radioTechText != "未知" {
+                row("cellularbars", "蜂窝网络", DeviceInfo.radioTechText)
+            }
             if network.isExpensive {
                 row("exclamationmark.triangle", "计费网络", "是（流量可能计费）")
             }
@@ -185,8 +193,12 @@ struct DeviceInfoView: View {
             }
             if let ip = publicIP.ip {
                 row("globe", "公网 IP", ip)
-                row("mappin.and.ellipse", "IP 归属地", publicIP.locationText ?? "未知")
-                row("building.2", "IP 运营商", publicIP.orgText ?? "未知")
+                if let location = publicIP.locationText {
+                    row("mappin.and.ellipse", "IP 归属地", location)
+                }
+                if let org = publicIP.orgText {
+                    row("building.2", "IP 运营商", org)
+                }
             } else {
                 row("globe", "公网 IP", publicIP.statusText)
             }
@@ -236,19 +248,23 @@ struct DeviceInfoView: View {
     private var hardwareSection: some View {
         Section("硬件") {
             row("memorychip", "内存总量", DeviceInfo.memoryText)
-            row("memorychip", "可用内存（估算）", DeviceInfo.availableMemoryText)
+            if DeviceInfo.availableMemoryText != "未知" {
+                row("memorychip", "可用内存（估算）", DeviceInfo.availableMemoryText)
+            }
             row("cpu", "CPU 核心数", "\(ProcessInfo.processInfo.processorCount) 核")
             row("cpu", "活跃核心数", "\(ProcessInfo.processInfo.activeProcessorCount) 核")
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Label("CPU 占用率", systemImage: "gauge.with.dots.needle.50percent")
-                    Spacer()
-                    Text(cpu.usagePercent.map { String(format: "%.1f%%", $0) } ?? "读取中…")
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
+            if let usage = cpu.usagePercent {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Label("CPU 占用率", systemImage: "gauge.with.dots.needle.50percent")
+                        Spacer()
+                        Text(String(format: "%.1f%%", usage))
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                    }
+                    ProgressView(value: usage / 100)
+                        .tint(usage > 80 ? .red : .accentColor)
                 }
-                ProgressView(value: (cpu.usagePercent ?? 0) / 100)
-                    .tint((cpu.usagePercent ?? 0) > 80 ? .red : .accentColor)
             }
             row("thermometer.medium", "热状态", DeviceInfo.thermalStateText)
         }
@@ -590,10 +606,6 @@ enum DeviceInfo {
         电量：\(batteryLevelText)（\(batteryStateText)）
         低电量模式：\(ProcessInfo.processInfo.isLowPowerModeEnabled ? "已开启" : "未开启")
         连接类型：\(network)
-        Wi-Fi IP：\(ipAddress(interface: "en0") ?? "未连接")
-        蜂窝 IP：\(ipAddress(interface: "pdp_ip0") ?? "未连接")
-        运营商：\(carrierText)
-        蜂窝网络：\(radioTechText)
         存储：总 \(totalStorageText)，可用 \(freeStorageText)，已用 \(usedStorageText)（\(storageUsageText)）
         屏幕：\(screenResolutionText)，\(UIScreen.main.maximumFramesPerSecond) Hz，亮度 \(brightnessText)
         内存：总 \(memoryText)，可用约 \(availableMemoryText)
