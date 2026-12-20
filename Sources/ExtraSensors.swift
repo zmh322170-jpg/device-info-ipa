@@ -120,7 +120,7 @@ struct GPSSection: View {
                 Button { gps.start() } label: {
                     Label("开始定位", systemImage: "location.fill").frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.glassProminent).tint(.red).padding(.top, 4)
+                .buttonStyle(.glassProminent).tint(.blue).padding(.top, 4)
             }
         }
         .onDisappear { gps.stop() }
@@ -283,7 +283,7 @@ struct AmbientLightSection: View {
                 Button { light.start() } label: {
                     Label("读取环境光", systemImage: "sun.max.fill").frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.glassProminent).tint(.orange).padding(.top, 4)
+                .buttonStyle(.glassProminent).tint(.blue).padding(.top, 4)
             }
         }
         .onDisappear { light.stop() }

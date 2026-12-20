@@ -62,22 +62,27 @@ struct ContentView: View {
 // MARK: - 硬件页签
 
 struct HardwareView: View {
+    @Environment(\.colorScheme) private var colorScheme
     @StateObject private var cpu = CPUUsageManager()
+    @StateObject private var network = NetworkMonitor()
     @State private var refreshID = UUID()
+    @State private var copied = false
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                GlassEffectContainer(spacing: 16) {
-                    VStack(spacing: 16) {
-                        cpuHeroCard
-                        processorSection
-                        memorySection
-                        thermalSection
-                    }
-                    .padding(16)
-                    .id(refreshID)
+                LazyVStack(spacing: 12) {
+                    cpuHeroCard
+                    processorSection
+                    memorySection
+                    BatteryChargingSection()
+                    storageSection
+                    screenSection
+                    thermalSection
+                    copyButton
                 }
+                .padding(16)
+                .id(refreshID)
             }
             .glassPageBackground()
             .navigationTitle("硬件")
@@ -106,7 +111,7 @@ struct HardwareView: View {
             Spacer()
         }
         .padding(20)
-        .glassCard(cornerRadius: 28, tint: .indigo.opacity(0.25))
+        .glassCard(cornerRadius: 20)
     }
 
     private var cpuRing: some View {
@@ -116,7 +121,7 @@ struct HardwareView: View {
             Circle()
                 .trim(from: CGFloat(0),
                       to: CGFloat(min(max(usage / 100, 0), 1)))
-                .stroke(usage > 80 ? Color.red : Color.teal,
+                .stroke(usage > 80 ? Color.red : Color.blue,
                         style: StrokeStyle(lineWidth: 9, lineCap: .round))
                 .rotationEffect(.degrees(-90))
                 .animation(.easeInOut(duration: 0.4), value: usage)
@@ -125,7 +130,7 @@ struct HardwareView: View {
                      ? "--" : String(format: "%.0f%%", usage))
                     .font(.headline).monospacedDigit()
                 Image(systemName: "cpu")
-                    .font(.caption).foregroundStyle(.teal)
+                    .font(.caption).foregroundStyle(.blue)
             }
         }
         .frame(width: 80, height: 80)
@@ -151,7 +156,7 @@ struct HardwareView: View {
                             .foregroundStyle(.secondary).monospacedDigit()
                     }
                     ProgressView(value: min(max(usage / 100, 0), 1))
-                        .tint(usage > 80 ? .red : .teal)
+                        .tint(usage > 80 ? .red : .blue)
                 }
                 .padding(.vertical, 3)
             }
@@ -176,156 +181,6 @@ struct HardwareView: View {
                      value: DeviceInfo.thermalStateText, tint: .orange)
         }
     }
-}
-
-struct DeviceInfoView: View {
-    @Environment(\.colorScheme) private var colorScheme
-    @StateObject private var network = NetworkMonitor()
-    @StateObject private var publicIP = PublicIPManager()
-    @State private var refreshID = UUID()
-    @State private var copied = false
-
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                GlassEffectContainer(spacing: 16) {
-                    VStack(spacing: 16) {
-                        headerCard
-                        deviceSection
-                        BatteryChargingSection()
-                        networkSection
-                        storageSection
-                        screenSection
-                        systemSection
-                        copyButton
-                    }
-                    .padding(16)
-                }
-                .id(refreshID)
-            }
-            .glassPageBackground()
-            .navigationTitle("设备信息")
-            .toolbar {
-                Button { refreshID = UUID() } label: {
-                    Image(systemName: "arrow.clockwise")
-                }
-            }
-            .refreshable { refreshID = UUID() }
-        }
-        .onAppear {
-            UIDevice.current.isBatteryMonitoringEnabled = true
-            refreshID = UUID()
-        }
-    }
-
-    private var headerCard: some View {
-        HStack(spacing: 18) {
-            batteryRing
-            VStack(alignment: .leading, spacing: 4) {
-                Text(DeviceInfo.modelName)
-                    .font(.title2.bold())
-                Text("标识 \(DeviceInfo.machineIdentifier)")
-                    .font(.caption).foregroundStyle(.secondary)
-                Text("\(UIDevice.current.systemName) \(UIDevice.current.systemVersion)")
-                    .font(.subheadline).foregroundStyle(.secondary)
-                Text("\(DeviceInfo.batteryStateText) · \(network.connectionText)")
-                    .font(.subheadline).foregroundStyle(.secondary)
-            }
-            Spacer()
-        }
-        .padding(20)
-        .glassCard(cornerRadius: 28, tint: .teal.opacity(0.25))
-    }
-
-    private var batteryRing: some View {
-        let level = DeviceInfo.batteryLevelValue
-        return ZStack {
-            Circle().stroke(Color.primary.opacity(0.12), lineWidth: 9)
-            Circle()
-                .trim(from: CGFloat(0), to: CGFloat(max(level, 0)))
-                .stroke(batteryColor(level), style: StrokeStyle(lineWidth: 9, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-            VStack(spacing: 0) {
-                Text(level >= 0 ? "\(Int((level * 100).rounded()))%" : "--")
-                    .font(.headline).monospacedDigit()
-                Image(systemName: DeviceInfo.isCharging ? "bolt.fill" : "battery.100")
-                    .font(.caption).foregroundStyle(batteryColor(level))
-            }
-        }
-        .frame(width: 80, height: 80)
-    }
-
-    private func batteryColor(_ level: Float) -> Color {
-        if DeviceInfo.isCharging { return .green }
-        if level < 0 { return .secondary }
-        if level <= 0.2 { return .red }
-        if level <= 0.5 { return .orange }
-        return .green
-    }
-
-    private var deviceSection: some View {
-        GlassSection(title: "设备", icon: "iphone") {
-            GlassRow(icon: "iphone", title: "设备名称", value: UIDevice.current.name, tint: .blue)
-            GlassDivider()
-            GlassRow(icon: "iphone.gen3", title: "型号", value: DeviceInfo.modelName, tint: .indigo)
-            GlassDivider()
-            GlassRow(icon: "barcode", title: "型号标识", value: DeviceInfo.machineIdentifier, tint: .purple)
-            GlassDivider()
-            GlassRow(icon: "gearshape", title: "系统", value: "\(UIDevice.current.systemName) \(UIDevice.current.systemVersion)", tint: .gray)
-            if DeviceInfo.orientationText != "未知" {
-                GlassDivider()
-                GlassRow(icon: "rotate.right", title: "朝向", value: DeviceInfo.orientationText, tint: .cyan)
-            }
-        }
-    }
-
-    private var networkSection: some View {
-        GlassSection(title: "网络", icon: "wifi") {
-            GlassRow(icon: "wifi", title: "连接类型", value: network.connectionText, tint: .blue)
-            if let wifiIP = DeviceInfo.ipAddress(interface: "en0") {
-                GlassDivider()
-                GlassRow(icon: "network", title: "Wi-Fi IP", value: wifiIP, tint: .teal)
-            }
-            if let cellIP = DeviceInfo.ipAddress(interface: "pdp_ip0") {
-                GlassDivider()
-                GlassRow(icon: "antenna.radiowaves.left.and.right", title: "蜂窝 IP", value: cellIP, tint: .green)
-            }
-            if DeviceInfo.radioTechText != "未知" {
-                GlassDivider()
-                GlassRow(icon: "cellularbars", title: "蜂窝网络", value: DeviceInfo.radioTechText, tint: .mint)
-            }
-            if network.isExpensive {
-                GlassDivider()
-                GlassRow(icon: "exclamationmark.triangle", title: "计费网络", value: "是（流量可能计费）", tint: .orange)
-            }
-            if network.isConstrained {
-                GlassDivider()
-                GlassRow(icon: "tortoise", title: "低数据模式", value: "已开启", tint: .yellow)
-            }
-            GlassDivider()
-            if let ip = publicIP.ip {
-                GlassRow(icon: "globe", title: "公网 IP", value: ip, tint: .indigo)
-                if let location = publicIP.locationText {
-                    GlassDivider()
-                    GlassRow(icon: "mappin.and.ellipse", title: "IP 归属地", value: location, tint: .pink)
-                }
-                if let org = publicIP.orgText {
-                    GlassDivider()
-                    GlassRow(icon: "building.2", title: "IP 运营商", value: org, tint: .purple)
-                }
-            } else {
-                GlassRow(icon: "globe", title: "公网 IP", value: publicIP.statusText, tint: .indigo)
-            }
-            Button { publicIP.fetch() } label: {
-                Label(publicIP.loading ? "获取中…" : "获取公网 IP 与归属地", systemImage: "arrow.down.circle")
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.glassProminent)
-            .tint(.teal)
-            .disabled(publicIP.loading)
-            .padding(.top, 4)
-        }
-    }
 
     private var storageSection: some View {
         GlassSection(title: "存储", icon: "internaldrive",
@@ -344,7 +199,7 @@ struct DeviceInfoView: View {
                         .font(.subheadline.weight(.medium)).foregroundStyle(.secondary).monospacedDigit()
                 }
                 ProgressView(value: DeviceInfo.storageUsageFraction)
-                    .tint(DeviceInfo.storageUsageFraction > 0.9 ? .red : .teal)
+                    .tint(DeviceInfo.storageUsageFraction > 0.9 ? .red : .blue)
             }
             .padding(.vertical, 3)
         }
@@ -366,18 +221,6 @@ struct DeviceInfoView: View {
         }
     }
 
-    private var systemSection: some View {
-        GlassSection(title: "系统", icon: "gearshape.2") {
-            GlassRow(icon: "clock", title: "已运行时间", value: DeviceInfo.uptimeText, tint: .blue)
-            GlassDivider()
-            GlassRow(icon: "globe", title: "语言", value: DeviceInfo.languageText, tint: .teal)
-            GlassDivider()
-            GlassRow(icon: "map", title: "地区", value: DeviceInfo.regionText, tint: .green)
-            GlassDivider()
-            GlassRow(icon: "clock.badge", title: "时区", value: DeviceInfo.timeZoneText, tint: .indigo)
-        }
-    }
-
     private var copyButton: some View {
         Button {
             UIPasteboard.general.string = DeviceInfo.allInfoText(network: network.connectionText)
@@ -391,6 +234,64 @@ struct DeviceInfoView: View {
         }
         .buttonStyle(.glass)
     }
+}
+
+struct DeviceInfoView: View {
+    @State private var refreshID = UUID()
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                LazyVStack(spacing: 12) {
+                    deviceSection
+                    systemSection
+                }
+                .padding(16)
+                .id(refreshID)
+            }
+            .glassPageBackground()
+            .navigationTitle("设备信息")
+            .toolbar {
+                Button { refreshID = UUID() } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+            }
+            .refreshable { refreshID = UUID() }
+        }
+        .onAppear {
+            UIDevice.current.isBatteryMonitoringEnabled = true
+            refreshID = UUID()
+        }
+    }
+
+    private var deviceSection: some View {
+        GlassSection(title: "设备", icon: "iphone") {
+            GlassRow(icon: "iphone", title: "设备名称", value: UIDevice.current.name, tint: .blue)
+            GlassDivider()
+            GlassRow(icon: "iphone.gen3", title: "型号", value: DeviceInfo.modelName, tint: .indigo)
+            GlassDivider()
+            GlassRow(icon: "barcode", title: "型号标识", value: DeviceInfo.machineIdentifier, tint: .purple)
+            GlassDivider()
+            GlassRow(icon: "gearshape", title: "系统", value: "\(UIDevice.current.systemName) \(UIDevice.current.systemVersion)", tint: .gray)
+            if DeviceInfo.orientationText != "未知" {
+                GlassDivider()
+                GlassRow(icon: "rotate.right", title: "朝向", value: DeviceInfo.orientationText, tint: .cyan)
+            }
+        }
+    }
+
+    private var systemSection: some View {
+        GlassSection(title: "系统", icon: "gearshape.2") {
+            GlassRow(icon: "clock", title: "已运行时间", value: DeviceInfo.uptimeText, tint: .blue)
+            GlassDivider()
+            GlassRow(icon: "globe", title: "语言", value: DeviceInfo.languageText, tint: .teal)
+            GlassDivider()
+            GlassRow(icon: "map", title: "地区", value: DeviceInfo.regionText, tint: .green)
+            GlassDivider()
+            GlassRow(icon: "clock.badge", title: "时区", value: DeviceInfo.timeZoneText, tint: .indigo)
+        }
+    }
+
 }
 
 // MARK: - 数据读取

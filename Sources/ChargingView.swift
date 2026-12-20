@@ -9,8 +9,7 @@ struct ChargingDashboardView: View {
 
     var body: some View {
         ScrollView {
-            GlassEffectContainer(spacing: 16) {
-            VStack(spacing: 16) {
+            LazyVStack(spacing: 12) {
                 heroCard
                 if let info, info.inputWatts != nil || info.batteryWatts != nil {
                     splitCard(info)
@@ -29,7 +28,6 @@ struct ChargingDashboardView: View {
                     .padding(.horizontal, 8)
             }
             .padding(16)
-            }
         }
         .glassPageBackground()
         .navigationTitle("充电监测")
@@ -65,10 +63,8 @@ struct ChargingDashboardView: View {
                     .stroke(Color.primary.opacity(0.12), lineWidth: 14)
                 Circle()
                     .trim(from: CGFloat(0), to: CGFloat(fraction))
-                    .stroke(
-                        AngularGradient(colors: [.teal, .green, .yellow],
-                                        center: .center),
-                        style: StrokeStyle(lineWidth: 14, lineCap: .round))
+                    .stroke(Color.green,
+                            style: StrokeStyle(lineWidth: 14, lineCap: .round))
                     .rotationEffect(.degrees(-90))
                     .animation(.easeOut(duration: 0.6), value: fraction)
                 VStack(spacing: 2) {
@@ -104,7 +100,7 @@ struct ChargingDashboardView: View {
         }
         .padding(20)
         .frame(maxWidth: .infinity)
-        .glassCard(cornerRadius: 32, tint: .green.opacity(0.30))
+        .glassCard(cornerRadius: 20)
     }
 
     private var statusText: String {
@@ -210,7 +206,7 @@ struct ChargingDashboardView: View {
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(14)
-                        .glassCard(cornerRadius: 20)
+                        .glassCard(cornerRadius: 16)
                     }
                 }
             }
@@ -312,7 +308,7 @@ struct ChargingDashboardView: View {
             content()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(18)
+        .padding(16)
         .glassCard()
     }
 }

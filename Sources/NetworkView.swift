@@ -36,7 +36,7 @@ final class PublicIPManager: ObservableObject {
         }
         var request = URLRequest(url: url)
         request.timeoutInterval = 8
-        request.setValue("DeviceInfo/1.8", forHTTPHeaderField: "User-Agent")
+        request.setValue("DeviceInfo/1.9", forHTTPHeaderField: "User-Agent")
         URLSession.shared.dataTask(with: request) { [weak self] data, _, error in
             DispatchQueue.main.async {
                 guard let self else { return }
@@ -389,24 +389,50 @@ final class LANScanner: ObservableObject {
 // MARK: - 网络页签
 
 struct NetworkView: View {
+    @StateObject private var network = NetworkMonitor()
     @StateObject private var publicIP = PublicIPManager()
     @StateObject private var scanner = LANScanner()
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                GlassEffectContainer(spacing: 16) {
-                    VStack(spacing: 16) {
-                        publicIPSection
-                        lanSection
-                    }
-                    .padding(16)
+                LazyVStack(spacing: 12) {
+                    connectionSection
+                    publicIPSection
+                    lanSection
                 }
+                .padding(16)
             }
             .glassPageBackground()
             .navigationTitle("网络")
         }
         .onDisappear { scanner.stop() }
+    }
+
+    private var connectionSection: some View {
+        GlassSection(title: "连接", icon: "wifi") {
+            GlassRow(icon: "wifi", title: "连接类型", value: network.connectionText)
+            if let wifiIP = DeviceInfo.ipAddress(interface: "en0") {
+                GlassDivider()
+                GlassRow(icon: "network", title: "Wi-Fi IP", value: wifiIP)
+            }
+            if let cellIP = DeviceInfo.ipAddress(interface: "pdp_ip0") {
+                GlassDivider()
+                GlassRow(icon: "antenna.radiowaves.left.and.right", title: "蜂窝 IP", value: cellIP)
+            }
+            if DeviceInfo.radioTechText != "未知" {
+                GlassDivider()
+                GlassRow(icon: "cellularbars", title: "蜂窝网络", value: DeviceInfo.radioTechText)
+            }
+            if network.isExpensive {
+                GlassDivider()
+                GlassRow(icon: "exclamationmark.triangle", title: "计费网络", value: "是（流量可能计费）")
+            }
+            if network.isConstrained {
+                GlassDivider()
+                GlassRow(icon: "tortoise", title: "低数据模式", value: "已开启")
+            }
+        }
     }
 
     private var publicIPSection: some View {
@@ -430,7 +456,7 @@ struct NetworkView: View {
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.glassProminent)
-            .tint(.teal)
+            .tint(.blue)
             .disabled(publicIP.loading)
             .padding(.top, 4)
         }
@@ -449,7 +475,7 @@ struct NetworkView: View {
                     Text("扫描进度 \(Int(scanner.progress * 100))%")
                         .font(.caption).foregroundStyle(.secondary).monospacedDigit()
                 }
-                .tint(.teal)
+                .tint(.blue)
                 Button(role: .destructive) { scanner.stop() } label: {
                     Label("停止扫描", systemImage: "stop.circle")
                         .frame(maxWidth: .infinity)
@@ -462,7 +488,7 @@ struct NetworkView: View {
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.glassProminent)
-                .tint(.indigo)
+                .tint(.blue)
             }
             ForEach(scanner.devices, id: \.self) { ip in
                 GlassDivider()

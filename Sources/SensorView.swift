@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import CoreMotion
 
 // MARK: - 传感器数据
@@ -38,7 +39,7 @@ final class SensorManager: ObservableObject {
         magnetAvailable = motion.isMagnetometerAvailable
         altimeterAvailable = CMAltimeter.isRelativeAltitudeAvailable()
 
-        let interval = 0.1 // 约 10Hz
+        let interval = 0.2 // 约 5Hz，够实时且少重绘
 
         if accelAvailable {
             motion.accelerometerUpdateInterval = interval
@@ -105,19 +106,17 @@ struct SensorView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                GlassEffectContainer(spacing: 16) {
-                    VStack(spacing: 16) {
+                LazyVStack(spacing: 12) {
                         if sensors.motionAvailable { levelSection }
                         if sensors.accelAvailable { accelSection }
                         if sensors.gyroAvailable { gyroSection }
                         if sensors.motionAvailable { attitudeSection }
                         if sensors.magnetAvailable || sensors.motionAvailable { magneticSection }
                         if sensors.altimeterAvailable { altimeterSection }
-                        GPSSection()
-                        AmbientLightSection()
-                    }
-                    .padding(16)
+                    GPSSection()
+                    AmbientLightSection()
                 }
+                .padding(16)
             }
             .glassPageBackground()
             .navigationTitle("传感器")
@@ -162,26 +161,15 @@ struct SensorView: View {
                 .frame(width: bubble + 8, height: bubble + 8)
             // 玻璃气泡
             Circle()
-                .fill(LinearGradient(colors: [(centered ? Color.green : Color.teal).opacity(0.95),
-                                              (centered ? Color.green : Color.blue).opacity(0.55)],
-                                     startPoint: .topLeading, endPoint: .bottomTrailing))
-                .overlay(Circle().strokeBorder(.white.opacity(0.6), lineWidth: 1))
-                .overlay(
-                    Ellipse().fill(.white.opacity(0.55))
-                        .frame(width: 14, height: 8)
-                        .offset(x: -6, y: -9))
-                .shadow(color: (centered ? Color.green : Color.teal).opacity(0.45), radius: 10, y: 4)
+                .fill(centered ? Color.green : Color.blue)
                 .frame(width: bubble, height: bubble)
                 .offset(x: dx, y: dy)
                 .animation(.easeOut(duration: 0.12), value: dx)
                 .animation(.easeOut(duration: 0.12), value: dy)
         }
         .frame(width: diameter, height: diameter)
-        .glassEffect(.regular, in: Circle())
-        .overlay(Circle().strokeBorder(
-            LinearGradient(colors: [.white.opacity(0.5), .white.opacity(0.05)],
-                           startPoint: .topLeading, endPoint: .bottomTrailing),
-            lineWidth: 1))
+        .background(Color(uiColor: .systemGroupedBackground), in: Circle())
+        .overlay(Circle().strokeBorder(Color(uiColor: .separator).opacity(0.5), lineWidth: 0.5))
     }
 
     private var accelSection: some View {
