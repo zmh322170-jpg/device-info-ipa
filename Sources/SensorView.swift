@@ -111,6 +111,8 @@ struct SensorView: View {
                 attitudeSection
                 magneticSection
                 altimeterSection
+                GPSSection()
+                AmbientLightSection()
             }
             .navigationTitle("传感器")
         }

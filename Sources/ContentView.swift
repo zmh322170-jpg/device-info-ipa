@@ -53,6 +53,10 @@ struct ContentView: View {
                 .tabItem {
                     Label("传感器", systemImage: "gyroscope")
                 }
+            NetworkView()
+                .tabItem {
+                    Label("网络", systemImage: "network")
+                }
         }
     }
 }
@@ -60,6 +64,8 @@ struct ContentView: View {
 struct DeviceInfoView: View {
     @Environment(\.colorScheme) private var colorScheme
     @StateObject private var network = NetworkMonitor()
+    @StateObject private var publicIP = PublicIPManager()
+    @StateObject private var cpu = CPUUsageManager()
     @State private var refreshID = UUID()
     @State private var copied = false
 
@@ -68,7 +74,7 @@ struct DeviceInfoView: View {
             List {
                 headerSection
                 deviceSection
-                batterySection
+                BatteryChargingSection()
                 networkSection
                 storageSection
                 screenSection
@@ -93,6 +99,10 @@ struct DeviceInfoView: View {
         .onAppear {
             UIDevice.current.isBatteryMonitoringEnabled = true
             refreshID = UUID()
+            cpu.start()
+        }
+        .onDisappear {
+            cpu.stop()
         }
     }
 
@@ -161,18 +171,6 @@ struct DeviceInfoView: View {
         }
     }
 
-    private var batterySection: some View {
-        Section {
-            row("battery.100", "电量", DeviceInfo.batteryLevelText)
-            row("bolt", "状态", DeviceInfo.batteryStateText)
-            row("battery.25", "低电量模式", ProcessInfo.processInfo.isLowPowerModeEnabled ? "已开启" : "未开启")
-        } header: {
-            Text("电池")
-        } footer: {
-            Text("电量由系统接口读取，按 5% 步进显示，可能与状态栏相差几格。")
-        }
-    }
-
     private var networkSection: some View {
         Section("网络") {
             row("wifi", "连接类型", network.connectionText)
@@ -186,6 +184,20 @@ struct DeviceInfoView: View {
             if network.isConstrained {
                 row("tortoise", "低数据模式", "已开启")
             }
+            if let ip = publicIP.ip {
+                row("globe", "公网 IP", ip)
+                row("mappin.and.ellipse", "IP 归属地", publicIP.locationText ?? "未知")
+                row("building.2", "IP 运营商", publicIP.orgText ?? "未知")
+            } else {
+                row("globe", "公网 IP", publicIP.statusText)
+            }
+            Button {
+                publicIP.fetch()
+            } label: {
+                Label(publicIP.loading ? "获取中…" : "获取公网 IP 与归属地",
+                      systemImage: "arrow.down.circle")
+            }
+            .disabled(publicIP.loading)
         }
     }
 
@@ -228,6 +240,17 @@ struct DeviceInfoView: View {
             row("memorychip", "可用内存（估算）", DeviceInfo.availableMemoryText)
             row("cpu", "CPU 核心数", "\(ProcessInfo.processInfo.processorCount) 核")
             row("cpu", "活跃核心数", "\(ProcessInfo.processInfo.activeProcessorCount) 核")
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Label("CPU 占用率", systemImage: "gauge.with.dots.needle.50percent")
+                    Spacer()
+                    Text(cpu.usagePercent.map { String(format: "%.1f%%", $0) } ?? "读取中…")
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
+                ProgressView(value: (cpu.usagePercent ?? 0) / 100)
+                    .tint((cpu.usagePercent ?? 0) > 80 ? .red : .accentColor)
+            }
             row("thermometer.medium", "热状态", DeviceInfo.thermalStateText)
         }
     }
