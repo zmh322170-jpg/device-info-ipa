@@ -30,6 +30,19 @@
 	<string>用于通过摄像头曝光参数估算环境光强弱，不拍摄或保存照片。</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>用于扫描局域网内在线设备，显示其 IP 地址。</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSExceptionDomains</key>
+		<dict>
+			<key>ip-api.com</key>
+			<dict>
+				<key>NSExceptionAllowsInsecureHTTPLoads</key>
+				<true/>
+				<key>NSIncludesSubdomains</key>
+				<false/>
+			</dict>
+		</dict>
+	</dict>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_http._tcp</string>
