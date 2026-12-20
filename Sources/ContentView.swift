@@ -47,6 +47,8 @@ struct ContentView: View {
         TabView {
             DeviceInfoView()
                 .tabItem { Label("设备信息", systemImage: "iphone") }
+            HardwareView()
+                .tabItem { Label("硬件", systemImage: "cpu") }
             SensorView()
                 .tabItem { Label("传感器", systemImage: "gyroscope") }
             NetworkView()
@@ -57,11 +59,129 @@ struct ContentView: View {
     }
 }
 
+// MARK: - 硬件页签
+
+struct HardwareView: View {
+    @StateObject private var cpu = CPUUsageManager()
+    @State private var refreshID = UUID()
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                GlassEffectContainer(spacing: 16) {
+                    VStack(spacing: 16) {
+                        cpuHeroCard
+                        processorSection
+                        memorySection
+                        thermalSection
+                    }
+                    .padding(16)
+                    .id(refreshID)
+                }
+            }
+            .glassPageBackground()
+            .navigationTitle("硬件")
+            .toolbar {
+                Button { refreshID = UUID() } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+            }
+            .refreshable { refreshID = UUID() }
+        }
+        .onAppear { cpu.start() }
+        .onDisappear { cpu.stop() }
+    }
+
+    private var cpuHeroCard: some View {
+        HStack(spacing: 18) {
+            cpuRing
+            VStack(alignment: .leading, spacing: 4) {
+                Text("CPU 占用率")
+                    .font(.title2.bold())
+                Text("\(ProcessInfo.processInfo.processorCount) 核 · 活跃 \(ProcessInfo.processInfo.activeProcessorCount) 核")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                Text("热状态：\(DeviceInfo.thermalStateText)")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
+            Spacer()
+        }
+        .padding(20)
+        .glassCard(cornerRadius: 28, tint: .indigo.opacity(0.25))
+    }
+
+    private var cpuRing: some View {
+        let usage = cpu.usagePercent ?? 0
+        return ZStack {
+            Circle().stroke(Color.primary.opacity(0.12), lineWidth: 9)
+            Circle()
+                .trim(from: CGFloat(0),
+                      to: CGFloat(min(max(usage / 100, 0), 1)))
+                .stroke(usage > 80 ? Color.red : Color.teal,
+                        style: StrokeStyle(lineWidth: 9, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+                .animation(.easeInOut(duration: 0.4), value: usage)
+            VStack(spacing: 0) {
+                Text(cpu.usagePercent == nil
+                     ? "--" : String(format: "%.0f%%", usage))
+                    .font(.headline).monospacedDigit()
+                Image(systemName: "cpu")
+                    .font(.caption).foregroundStyle(.teal)
+            }
+        }
+        .frame(width: 80, height: 80)
+    }
+
+    private var processorSection: some View {
+        GlassSection(title: "处理器", icon: "cpu") {
+            GlassRow(icon: "cpu", title: "CPU 核心数",
+                     value: "\(ProcessInfo.processInfo.processorCount) 核",
+                     tint: .blue)
+            GlassDivider()
+            GlassRow(icon: "cpu", title: "活跃核心数",
+                     value: "\(ProcessInfo.processInfo.activeProcessorCount) 核",
+                     tint: .indigo)
+            if let usage = cpu.usagePercent {
+                GlassDivider()
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("CPU 占用率").font(.subheadline)
+                        Spacer()
+                        Text(String(format: "%.1f%%", usage))
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.secondary).monospacedDigit()
+                    }
+                    ProgressView(value: min(max(usage / 100, 0), 1))
+                        .tint(usage > 80 ? .red : .teal)
+                }
+                .padding(.vertical, 3)
+            }
+        }
+    }
+
+    private var memorySection: some View {
+        GlassSection(title: "内存", icon: "memorychip") {
+            GlassRow(icon: "memorychip", title: "内存总量",
+                     value: DeviceInfo.memoryText, tint: .teal)
+            if DeviceInfo.availableMemoryText != "未知" {
+                GlassDivider()
+                GlassRow(icon: "memorychip", title: "可用内存（估算）",
+                         value: DeviceInfo.availableMemoryText, tint: .mint)
+            }
+        }
+    }
+
+    private var thermalSection: some View {
+        GlassSection(title: "散热", icon: "thermometer.medium") {
+            GlassRow(icon: "thermometer.medium", title: "热状态",
+                     value: DeviceInfo.thermalStateText, tint: .orange)
+        }
+    }
+}
+
 struct DeviceInfoView: View {
     @Environment(\.colorScheme) private var colorScheme
     @StateObject private var network = NetworkMonitor()
     @StateObject private var publicIP = PublicIPManager()
-    @StateObject private var cpu = CPUUsageManager()
     @State private var refreshID = UUID()
     @State private var copied = false
 
@@ -76,9 +196,7 @@ struct DeviceInfoView: View {
                         networkSection
                         storageSection
                         screenSection
-                        hardwareSection
                         systemSection
-                        accessibilitySection
                         copyButton
                     }
                     .padding(16)
@@ -97,9 +215,7 @@ struct DeviceInfoView: View {
         .onAppear {
             UIDevice.current.isBatteryMonitoringEnabled = true
             refreshID = UUID()
-            cpu.start()
         }
-        .onDisappear { cpu.stop() }
     }
 
     private var headerCard: some View {
@@ -250,36 +366,6 @@ struct DeviceInfoView: View {
         }
     }
 
-    private var hardwareSection: some View {
-        GlassSection(title: "硬件", icon: "cpu") {
-            GlassRow(icon: "memorychip", title: "内存总量", value: DeviceInfo.memoryText, tint: .teal)
-            if DeviceInfo.availableMemoryText != "未知" {
-                GlassDivider()
-                GlassRow(icon: "memorychip", title: "可用内存（估算）", value: DeviceInfo.availableMemoryText, tint: .mint)
-            }
-            GlassDivider()
-            GlassRow(icon: "cpu", title: "CPU 核心数", value: "\(ProcessInfo.processInfo.processorCount) 核", tint: .blue)
-            GlassDivider()
-            GlassRow(icon: "cpu", title: "活跃核心数", value: "\(ProcessInfo.processInfo.activeProcessorCount) 核", tint: .indigo)
-            if let usage = cpu.usagePercent {
-                GlassDivider()
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text("CPU 占用率").font(.subheadline)
-                        Spacer()
-                        Text(String(format: "%.1f%%", usage))
-                            .font(.subheadline.weight(.medium)).foregroundStyle(.secondary).monospacedDigit()
-                    }
-                    ProgressView(value: usage / 100)
-                        .tint(usage > 80 ? .red : .teal)
-                }
-                .padding(.vertical, 3)
-            }
-            GlassDivider()
-            GlassRow(icon: "thermometer.medium", title: "热状态", value: DeviceInfo.thermalStateText, tint: .orange)
-        }
-    }
-
     private var systemSection: some View {
         GlassSection(title: "系统", icon: "gearshape.2") {
             GlassRow(icon: "clock", title: "已运行时间", value: DeviceInfo.uptimeText, tint: .blue)
@@ -289,18 +375,6 @@ struct DeviceInfoView: View {
             GlassRow(icon: "map", title: "地区", value: DeviceInfo.regionText, tint: .green)
             GlassDivider()
             GlassRow(icon: "clock.badge", title: "时区", value: DeviceInfo.timeZoneText, tint: .indigo)
-        }
-    }
-
-    private var accessibilitySection: some View {
-        GlassSection(title: "辅助功能", icon: "accessibility") {
-            GlassRow(icon: "speaker.wave.2", title: "旁白 VoiceOver", value: UIAccessibility.isVoiceOverRunning ? "已开启" : "未开启", tint: .purple)
-            GlassDivider()
-            GlassRow(icon: "figure.walk.motion", title: "减弱动态效果", value: UIAccessibility.isReduceMotionEnabled ? "已开启" : "未开启", tint: .pink)
-            GlassDivider()
-            GlassRow(icon: "bold", title: "粗体文本", value: UIAccessibility.isBoldTextEnabled ? "已开启" : "未开启", tint: .blue)
-            GlassDivider()
-            GlassRow(icon: "textformat.size", title: "字体大小", value: DeviceInfo.contentSizeText, tint: .teal)
         }
     }
 
@@ -581,23 +655,6 @@ enum DeviceInfo {
         let hours = zone.secondsFromGMT() / 3600
         let sign = hours >= 0 ? "+" : ""
         return "\(zone.identifier) (UTC\(sign)\(hours))"
-    }
-
-    static var contentSizeText: String {
-        switch UIApplication.shared.preferredContentSizeCategory {
-        case .extraSmall: return "特小"
-        case .small: return "小"
-        case .medium: return "中"
-        case .large: return "大（默认）"
-        case .extraLarge: return "特大"
-        case .extraExtraLarge: return "超大"
-        case .extraExtraExtraLarge: return "极大"
-        case .accessibilityMedium, .accessibilityLarge,
-             .accessibilityExtraLarge, .accessibilityExtraExtraLarge,
-             .accessibilityExtraExtraExtraLarge:
-            return "辅助功能大字体"
-        default: return UIApplication.shared.preferredContentSizeCategory.rawValue
-        }
     }
 
     // MARK: 复制全部
