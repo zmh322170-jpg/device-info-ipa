@@ -104,154 +104,147 @@ struct SensorView: View {
 
     var body: some View {
         NavigationStack {
-            List {
-                if sensors.motionAvailable { levelSection }
-                if sensors.accelAvailable { accelSection }
-                if sensors.gyroAvailable { gyroSection }
-                if sensors.motionAvailable { attitudeSection }
-                if sensors.magnetAvailable || sensors.motionAvailable { magneticSection }
-                if sensors.altimeterAvailable { altimeterSection }
-                GPSSection()
-                AmbientLightSection()
+            ScrollView {
+                GlassEffectContainer(spacing: 16) {
+                    VStack(spacing: 16) {
+                        if sensors.motionAvailable { levelSection }
+                        if sensors.accelAvailable { accelSection }
+                        if sensors.gyroAvailable { gyroSection }
+                        if sensors.motionAvailable { attitudeSection }
+                        if sensors.magnetAvailable || sensors.motionAvailable { magneticSection }
+                        if sensors.altimeterAvailable { altimeterSection }
+                        GPSSection()
+                        AmbientLightSection()
+                    }
+                    .padding(16)
+                }
             }
+            .glassPageBackground()
             .navigationTitle("传感器")
         }
         .onAppear { sensors.start() }
         .onDisappear { sensors.stop() }
     }
 
-    // MARK: 气泡水平仪
-
     private var levelSection: some View {
-        Section {
-            HStack {
-                Spacer()
-                bubbleLevel
-                Spacer()
-            }
-            .padding(.vertical, 8)
+        GlassSection(title: "气泡水平仪", icon: "level",
+                     footer: "把手机平放，气泡居中即水平。") {
+            HStack { Spacer(); bubbleLevel; Spacer() }
+                .padding(.vertical, 6)
             if let roll = sensors.attitude?.roll {
-                row("angle", "左右倾斜 roll", attitudeText(roll))
+                GlassRow(icon: "angle", title: "左右倾斜 roll", value: attitudeText(roll), tint: .teal)
             }
             if let pitch = sensors.attitude?.pitch {
-                row("angle", "前后倾斜 pitch", attitudeText(pitch))
+                GlassDivider()
+                GlassRow(icon: "angle", title: "前后倾斜 pitch", value: attitudeText(pitch), tint: .cyan)
             }
-        } header: {
-            Text("气泡水平仪")
-        } footer: {
-            Text("把手机平放，气泡居中即水平。")
         }
     }
 
     private var bubbleLevel: some View {
-        let diameter: CGFloat = 180
-        let bubble: CGFloat = 36
-        let maxOffset: CGFloat = (diameter - bubble) / 2 - 4
-        // 气泡往高的一侧跑，与重力分量反向
+        let diameter: CGFloat = 190
+        let bubble: CGFloat = 38
+        let maxOffset: CGFloat = (diameter - bubble) / 2 - 6
         let dx = CGFloat(clamp(-sensors.gravity.x, -1, 1)) * maxOffset
         let dy = CGFloat(clamp(sensors.gravity.y, -1, 1)) * maxOffset
         let centered = abs(sensors.gravity.x) < 0.02 && abs(sensors.gravity.y) < 0.02
 
         return ZStack {
             Circle()
-                .stroke(Color.secondary.opacity(0.4), lineWidth: 2)
+                .fill(Color.primary.opacity(0.04))
             Circle()
-                .stroke(Color.secondary.opacity(0.25), lineWidth: 1)
+                .stroke(Color.primary.opacity(0.15), lineWidth: 1)
                 .frame(width: diameter * 0.55, height: diameter * 0.55)
-            // 十字线
-            Rectangle()
-                .fill(Color.secondary.opacity(0.25))
-                .frame(width: diameter, height: 1)
-            Rectangle()
-                .fill(Color.secondary.opacity(0.25))
-                .frame(width: 1, height: diameter)
-            // 中心圈
+            Rectangle().fill(Color.primary.opacity(0.12)).frame(width: diameter, height: 1)
+            Rectangle().fill(Color.primary.opacity(0.12)).frame(width: 1, height: diameter)
             Circle()
-                .stroke(centered ? Color.green : Color.secondary.opacity(0.5), lineWidth: 2)
+                .stroke(centered ? Color.green : Color.primary.opacity(0.35), lineWidth: 2)
                 .frame(width: bubble + 8, height: bubble + 8)
-            // 气泡
+            // 玻璃气泡
             Circle()
-                .fill((centered ? Color.green : Color.accentColor).opacity(0.75))
+                .fill(LinearGradient(colors: [(centered ? Color.green : Color.teal).opacity(0.95),
+                                              (centered ? Color.green : Color.blue).opacity(0.55)],
+                                     startPoint: .topLeading, endPoint: .bottomTrailing))
+                .overlay(Circle().strokeBorder(.white.opacity(0.6), lineWidth: 1))
+                .overlay(
+                    Ellipse().fill(.white.opacity(0.55))
+                        .frame(width: 14, height: 8)
+                        .offset(x: -6, y: -9))
+                .shadow(color: (centered ? Color.green : Color.teal).opacity(0.45), radius: 10, y: 4)
                 .frame(width: bubble, height: bubble)
                 .offset(x: dx, y: dy)
                 .animation(.easeOut(duration: 0.12), value: dx)
                 .animation(.easeOut(duration: 0.12), value: dy)
         }
         .frame(width: diameter, height: diameter)
+        .glassEffect(.regular, in: Circle())
+        .overlay(Circle().strokeBorder(
+            LinearGradient(colors: [.white.opacity(0.5), .white.opacity(0.05)],
+                           startPoint: .topLeading, endPoint: .bottomTrailing),
+            lineWidth: 1))
     }
 
-    // MARK: 各传感器分组
-
     private var accelSection: some View {
-        Section("加速度计（g）") {
+        GlassSection(title: "加速度计（g）", icon: "move.3d") {
             if let a = sensors.accel {
-                row("move.3d", "X", fmt(a.x))
-                row("move.3d", "Y", fmt(a.y))
-                row("move.3d", "Z", fmt(a.z))
+                GlassRow(icon: "move.3d", title: "X", value: fmt(a.x), tint: .red)
+                GlassDivider()
+                GlassRow(icon: "move.3d", title: "Y", value: fmt(a.y), tint: .green)
+                GlassDivider()
+                GlassRow(icon: "move.3d", title: "Z", value: fmt(a.z), tint: .blue)
             }
         }
     }
 
     private var gyroSection: some View {
-        Section("陀螺仪（rad/s）") {
+        GlassSection(title: "陀螺仪（rad/s）", icon: "gyroscope") {
             if let g = sensors.gyro {
-                row("gyroscope", "X", fmt(g.x))
-                row("gyroscope", "Y", fmt(g.y))
-                row("gyroscope", "Z", fmt(g.z))
+                GlassRow(icon: "gyroscope", title: "X", value: fmt(g.x), tint: .red)
+                GlassDivider()
+                GlassRow(icon: "gyroscope", title: "Y", value: fmt(g.y), tint: .green)
+                GlassDivider()
+                GlassRow(icon: "gyroscope", title: "Z", value: fmt(g.z), tint: .blue)
             }
         }
     }
 
     private var attitudeSection: some View {
-        Section("设备姿态（度）") {
+        GlassSection(title: "设备姿态（度）", icon: "rotate.3d") {
             if let a = sensors.attitude {
-                row("rotate.3d", "横滚 roll", attitudeText(a.roll))
-                row("rotate.3d", "俯仰 pitch", attitudeText(a.pitch))
-                row("rotate.3d", "偏航 yaw", attitudeText(a.yaw))
+                GlassRow(icon: "rotate.3d", title: "横滚 roll", value: attitudeText(a.roll), tint: .purple)
+                GlassDivider()
+                GlassRow(icon: "rotate.3d", title: "俯仰 pitch", value: attitudeText(a.pitch), tint: .indigo)
+                GlassDivider()
+                GlassRow(icon: "rotate.3d", title: "偏航 yaw", value: attitudeText(a.yaw), tint: .pink)
             }
         }
     }
 
     private var magneticSection: some View {
-        Section {
+        GlassSection(title: "磁力计（µT）", icon: "magnet",
+                     footer: "原始磁场数值，靠近磁铁或电器会明显变化。") {
             if let m = sensors.magnetic {
-                row("magnet", "X", fmt(m.x, digits: 1))
-                row("magnet", "Y", fmt(m.y, digits: 1))
-                row("magnet", "Z", fmt(m.z, digits: 1))
-                row("magnet", "总强度", magneticTotalText)
+                GlassRow(icon: "magnet", title: "X", value: fmt(m.x, digits: 1), tint: .red)
+                GlassDivider()
+                GlassRow(icon: "magnet", title: "Y", value: fmt(m.y, digits: 1), tint: .green)
+                GlassDivider()
+                GlassRow(icon: "magnet", title: "Z", value: fmt(m.z, digits: 1), tint: .blue)
+                GlassDivider()
+                GlassRow(icon: "magnet", title: "总强度", value: magneticTotalText, tint: .orange)
             }
-        } header: {
-            Text("磁力计（µT）")
-        } footer: {
-            Text("原始磁场数值，靠近磁铁或电器会明显变化。")
         }
     }
 
     private var altimeterSection: some View {
-        Section {
+        GlassSection(title: "气压计", icon: "gauge.medium",
+                     footer: "相对海拔以打开本页时的高度为零点，上下楼梯可看到变化。首次使用需允许「运动与健身」权限。") {
             if sensors.pressure != nil {
-                row("gauge.medium", "气压", pressureText)
+                GlassRow(icon: "gauge.medium", title: "气压", value: pressureText, tint: .cyan)
             }
             if sensors.relativeAltitude != nil {
-                row("mountain.2", "相对海拔变化", altitudeText)
+                GlassDivider()
+                GlassRow(icon: "mountain.2", title: "相对海拔变化", value: altitudeText, tint: .teal)
             }
-        } header: {
-            Text("气压计")
-        } footer: {
-            Text("相对海拔以打开本页时的高度为零点，上下楼梯可看到变化。首次使用需允许「运动与健身」权限。")
-        }
-    }
-
-    // MARK: 辅助
-
-    private func row(_ icon: String, _ title: String, _ value: String) -> some View {
-        HStack {
-            Label(title, systemImage: icon)
-            Spacer()
-            Text(value)
-                .foregroundStyle(.secondary)
-                .monospacedDigit()
-                .multilineTextAlignment(.trailing)
         }
     }
 

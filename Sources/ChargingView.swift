@@ -4,12 +4,12 @@ import SwiftUI
 
 struct ChargingDashboardView: View {
     @StateObject private var power = ChargingPowerManager()
-    @Environment(\.colorScheme) private var colorScheme
 
     private var info: ChargingPowerInfo? { power.info }
 
     var body: some View {
         ScrollView {
+            GlassEffectContainer(spacing: 16) {
             VStack(spacing: 16) {
                 heroCard
                 if let info, info.inputWatts != nil || info.batteryWatts != nil {
@@ -29,8 +29,9 @@ struct ChargingDashboardView: View {
                     .padding(.horizontal, 8)
             }
             .padding(16)
+            }
         }
-        .background(Color(.systemGroupedBackground))
+        .glassPageBackground()
         .navigationTitle("充电监测")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
@@ -50,18 +51,18 @@ struct ChargingDashboardView: View {
             HStack {
                 Label(statusText, systemImage: DeviceInfo.isCharging ? "bolt.fill" : "bolt.slash")
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.white.opacity(0.9))
+                    .foregroundStyle(.primary)
                 Spacer()
                 if DeviceInfo.batteryLevelValue >= 0 {
                     Text(DeviceInfo.batteryLevelText)
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.white.opacity(0.9))
+                        .foregroundStyle(.primary)
                         .monospacedDigit()
                 }
             }
             ZStack {
                 Circle()
-                    .stroke(Color.white.opacity(0.18), lineWidth: 14)
+                    .stroke(Color.primary.opacity(0.12), lineWidth: 14)
                 Circle()
                     .trim(from: CGFloat(0), to: CGFloat(fraction))
                     .stroke(
@@ -74,22 +75,22 @@ struct ChargingDashboardView: View {
                     if let watts {
                         Text(String(format: "%.1f", watts))
                             .font(.system(size: 54, weight: .bold, design: .rounded))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(.primary)
                             .monospacedDigit()
                             .contentTransition(.numericText())
                         Text("瓦 W · 充电输入")
                             .font(.caption)
-                            .foregroundStyle(.white.opacity(0.75))
+                            .foregroundStyle(.secondary)
                     } else {
                         Image(systemName: "powerplug")
                             .font(.system(size: 34))
-                            .foregroundStyle(.white.opacity(0.85))
+                            .foregroundStyle(.primary)
                         Text(power.attempted ? "未检测到充电输入" : "读取中…")
                             .font(.subheadline)
-                            .foregroundStyle(.white.opacity(0.85))
+                            .foregroundStyle(.primary)
                         Text("插上充电线后自动显示")
                             .font(.caption)
-                            .foregroundStyle(.white.opacity(0.65))
+                            .foregroundStyle(.secondary)
                     }
                 }
             }
@@ -98,22 +99,12 @@ struct ChargingDashboardView: View {
             if let rated = info?.adapterWatts {
                 Text("充电头额定 \(String(format: "%.0f", rated)) W")
                     .font(.caption)
-                    .foregroundStyle(.white.opacity(0.75))
+                    .foregroundStyle(.secondary)
             }
         }
         .padding(20)
         .frame(maxWidth: .infinity)
-        .background(
-            RoundedRectangle(cornerRadius: 28, style: .continuous)
-                .fill(LinearGradient(
-                    colors: colorScheme == .dark
-                        ? [Color(red: 0.05, green: 0.16, blue: 0.14),
-                           Color(red: 0.03, green: 0.09, blue: 0.13)]
-                        : [Color(red: 0.05, green: 0.35, blue: 0.30),
-                           Color(red: 0.04, green: 0.20, blue: 0.32)],
-                    startPoint: .topLeading, endPoint: .bottomTrailing))
-        )
-        .shadow(color: .black.opacity(0.18), radius: 14, y: 6)
+        .glassCard(cornerRadius: 32, tint: .green.opacity(0.30))
     }
 
     private var statusText: String {
@@ -219,8 +210,7 @@ struct ChargingDashboardView: View {
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(14)
-                        .background(Color(.secondarySystemGroupedBackground),
-                                    in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .glassCard(cornerRadius: 20)
                     }
                 }
             }
@@ -287,7 +277,7 @@ struct ChargingDashboardView: View {
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, 5)
                             .padding(.vertical, 1)
-                            .background(Color.secondary.opacity(0.12),
+                            .background(Color.primary.opacity(0.08),
                                         in: Capsule())
                     }
                     Spacer()
@@ -322,9 +312,8 @@ struct ChargingDashboardView: View {
             content()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
-        .background(Color(.secondarySystemGroupedBackground),
-                    in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .padding(18)
+        .glassCard()
     }
 }
 

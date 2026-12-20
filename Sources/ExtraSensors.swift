@@ -86,43 +86,42 @@ struct GPSSection: View {
     @StateObject private var gps = LocationManager()
 
     var body: some View {
-        Section {
+        GlassSection(title: "GPS", icon: "location.fill",
+                     footer: "点击开始后才会请求定位权限。室内信号弱时精度较差。") {
             if let loc = gps.location {
-                row("location", "纬度", String(format: "%.6f", loc.coordinate.latitude))
-                row("location", "经度", String(format: "%.6f", loc.coordinate.longitude))
+                GlassRow(icon: "location", title: "纬度", value: String(format: "%.6f", loc.coordinate.latitude), tint: .red)
+                GlassDivider()
+                GlassRow(icon: "location", title: "经度", value: String(format: "%.6f", loc.coordinate.longitude), tint: .orange)
                 if loc.verticalAccuracy >= 0 {
-                    row("mountain.2", "海拔", String(format: "%.1f 米", loc.altitude))
+                    GlassDivider()
+                    GlassRow(icon: "mountain.2", title: "海拔", value: String(format: "%.1f 米", loc.altitude), tint: .teal)
                 }
                 if loc.speed >= 0 {
-                    row("speedometer", "速度", speedText(loc.speed))
+                    GlassDivider()
+                    GlassRow(icon: "speedometer", title: "速度", value: speedText(loc.speed), tint: .blue)
                 }
                 if loc.horizontalAccuracy >= 0 {
-                    row("scope", "水平精度",
-                        String(format: "±%.1f 米", loc.horizontalAccuracy))
+                    GlassDivider()
+                    GlassRow(icon: "scope", title: "水平精度", value: String(format: "±%.1f 米", loc.horizontalAccuracy), tint: .purple)
                 }
                 if gps.heading != nil {
-                    row("safari", "航向", headingText)
+                    GlassDivider()
+                    GlassRow(icon: "safari", title: "航向", value: headingText, tint: .indigo)
                 }
             } else {
-                row("location.slash", "状态", gps.statusText)
+                GlassRow(icon: "location.slash", title: "状态", value: gps.statusText, tint: .gray)
             }
             if gps.running {
-                Button(role: .destructive) {
-                    gps.stop()
-                } label: {
-                    Label("停止定位", systemImage: "stop.circle")
+                Button(role: .destructive) { gps.stop() } label: {
+                    Label("停止定位", systemImage: "stop.circle").frame(maxWidth: .infinity)
                 }
+                .buttonStyle(.glass).tint(.red).padding(.top, 4)
             } else {
-                Button {
-                    gps.start()
-                } label: {
-                    Label("开始定位", systemImage: "location.fill")
+                Button { gps.start() } label: {
+                    Label("开始定位", systemImage: "location.fill").frame(maxWidth: .infinity)
                 }
+                .buttonStyle(.glassProminent).tint(.red).padding(.top, 4)
             }
-        } header: {
-            Text("GPS")
-        } footer: {
-            Text("点击开始后才会请求定位权限。室内信号弱时精度较差。")
         }
         .onDisappear { gps.stop() }
     }
@@ -137,17 +136,6 @@ struct GPSSection: View {
         let directions = ["北", "东北", "东", "东南", "南", "西南", "西", "西北"]
         let index = Int((heading + 22.5) / 45.0) % 8
         return String(format: "%.0f° %@", heading, directions[index])
-    }
-
-    private func row(_ icon: String, _ title: String, _ value: String) -> some View {
-        HStack {
-            Label(title, systemImage: icon)
-            Spacer()
-            Text(value)
-                .foregroundStyle(.secondary)
-                .monospacedDigit()
-                .multilineTextAlignment(.trailing)
-        }
     }
 }
 
@@ -270,48 +258,35 @@ struct AmbientLightSection: View {
     @StateObject private var light = AmbientLightManager()
 
     var body: some View {
-        Section {
+        GlassSection(title: "环境光（估算）", icon: "sun.max.fill",
+                     footer: "iOS 不公开光线传感器数值，这里用后置摄像头曝光参数估算，只看强弱等级。读取时摄像头会工作，请勿遮挡镜头。") {
             if let lux = light.luxEstimate {
-                row("sun.max", "环境光（估算）", String(format: "约 %.0f lux · %@", lux, light.levelText))
+                GlassRow(icon: "sun.max", title: "环境光（估算）",
+                         value: String(format: "约 %.0f lux · %@", lux, light.levelText), tint: .yellow)
                 if let iso = light.iso {
-                    row("camera.aperture", "ISO", String(format: "%.0f", iso))
+                    GlassDivider()
+                    GlassRow(icon: "camera.aperture", title: "ISO", value: String(format: "%.0f", iso), tint: .orange)
                 }
                 if let ms = light.exposureMs {
-                    row("timer", "曝光时长", String(format: "%.2f 毫秒", ms))
+                    GlassDivider()
+                    GlassRow(icon: "timer", title: "曝光时长", value: String(format: "%.2f 毫秒", ms), tint: .pink)
                 }
             } else {
-                row("sun.min", "状态", light.statusText)
+                GlassRow(icon: "sun.min", title: "状态", value: light.statusText, tint: .gray)
             }
             if light.running {
-                Button(role: .destructive) {
-                    light.stop()
-                } label: {
-                    Label("停止读取", systemImage: "stop.circle")
+                Button(role: .destructive) { light.stop() } label: {
+                    Label("停止读取", systemImage: "stop.circle").frame(maxWidth: .infinity)
                 }
+                .buttonStyle(.glass).tint(.red).padding(.top, 4)
             } else {
-                Button {
-                    light.start()
-                } label: {
-                    Label("读取环境光", systemImage: "sun.max.fill")
+                Button { light.start() } label: {
+                    Label("读取环境光", systemImage: "sun.max.fill").frame(maxWidth: .infinity)
                 }
+                .buttonStyle(.glassProminent).tint(.orange).padding(.top, 4)
             }
-        } header: {
-            Text("环境光（估算）")
-        } footer: {
-            Text("iOS 不公开光线传感器数值，这里用后置摄像头曝光参数估算，只看强弱等级。读取时摄像头会工作，请勿遮挡镜头。")
         }
         .onDisappear { light.stop() }
-    }
-
-    private func row(_ icon: String, _ title: String, _ value: String) -> some View {
-        HStack {
-            Label(title, systemImage: icon)
-            Spacer()
-            Text(value)
-                .foregroundStyle(.secondary)
-                .monospacedDigit()
-                .multilineTextAlignment(.trailing)
-        }
     }
 }
 
@@ -772,58 +747,22 @@ final class ChargingPowerManager: ObservableObject {
     }
 }
 
-// MARK: - 电池分组（充电详情在独立页）
+// MARK: - 电池分组（充电详情在底部「充电」页签）
 
 struct BatteryChargingSection: View {
     var body: some View {
-        Section {
+        GlassSection(title: "电池", icon: "battery.100",
+                     footer: "电量按 5% 步进显示。充电详情见底部「充电」页签。") {
             if DeviceInfo.batteryLevelValue >= 0 {
-                row("battery.100", "电量", DeviceInfo.batteryLevelText)
+                GlassRow(icon: "battery.100", title: "电量", value: DeviceInfo.batteryLevelText, tint: .green)
             }
             if DeviceInfo.batteryStateText != "未知" {
-                row("bolt", "状态", DeviceInfo.batteryStateText)
+                GlassDivider()
+                GlassRow(icon: "bolt.fill", title: "状态", value: DeviceInfo.batteryStateText, tint: .yellow)
             }
-            row("battery.25", "低电量模式",
-                ProcessInfo.processInfo.isLowPowerModeEnabled ? "已开启" : "未开启")
-            NavigationLink {
-                ChargingDashboardView()
-            } label: {
-                HStack(spacing: 12) {
-                    ZStack {
-                        Circle()
-                            .fill(LinearGradient(
-                                colors: [.green, .teal],
-                                startPoint: .topLeading, endPoint: .bottomTrailing))
-                            .frame(width: 40, height: 40)
-                        Image(systemName: "bolt.fill")
-                            .foregroundStyle(.white)
-                    }
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("充电监测")
-                            .font(.headline)
-                        Text("实时功率 · 电压电流 · 温度")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                }
-                .padding(.vertical, 4)
-            }
-        } header: {
-            Text("电池")
-        } footer: {
-            Text("电量按 5% 步进显示。")
-        }
-    }
-
-    private func row(_ icon: String, _ title: String, _ value: String) -> some View {
-        HStack {
-            Label(title, systemImage: icon)
-            Spacer()
-            Text(value)
-                .foregroundStyle(.secondary)
-                .monospacedDigit()
-                .multilineTextAlignment(.trailing)
+            GlassDivider()
+            GlassRow(icon: "battery.25", title: "低电量模式",
+                     value: ProcessInfo.processInfo.isLowPowerModeEnabled ? "已开启" : "未开启", tint: .orange)
         }
     }
 }

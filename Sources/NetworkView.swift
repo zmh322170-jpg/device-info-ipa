@@ -241,84 +241,80 @@ struct NetworkView: View {
 
     var body: some View {
         NavigationStack {
-            List {
-                publicIPSection
-                lanSection
+            ScrollView {
+                GlassEffectContainer(spacing: 16) {
+                    VStack(spacing: 16) {
+                        publicIPSection
+                        lanSection
+                    }
+                    .padding(16)
+                }
             }
+            .glassPageBackground()
             .navigationTitle("网络")
         }
         .onDisappear { scanner.stop() }
     }
 
     private var publicIPSection: some View {
-        Section {
+        GlassSection(title: "公网 IP", icon: "globe",
+                     footer: "通过公开 IP 接口查询（多接口自动切换），归属地为 IP 数据库结果，可能与实际位置有偏差。") {
             if let ip = publicIP.ip {
-                row("globe", "公网 IP", ip)
+                GlassRow(icon: "globe", title: "公网 IP", value: ip, tint: .indigo)
                 if let location = publicIP.locationText {
-                    row("mappin.and.ellipse", "归属地", location)
+                    GlassDivider()
+                    GlassRow(icon: "mappin.and.ellipse", title: "归属地", value: location, tint: .pink)
                 }
                 if let org = publicIP.orgText {
-                    row("building.2", "运营商", org)
+                    GlassDivider()
+                    GlassRow(icon: "building.2", title: "运营商", value: org, tint: .purple)
                 }
             } else {
-                row("globe", "状态", publicIP.statusText)
+                GlassRow(icon: "globe", title: "状态", value: publicIP.statusText, tint: .indigo)
             }
-            Button {
-                publicIP.fetch()
-            } label: {
-                Label(publicIP.loading ? "获取中…" : "获取公网 IP",
-                      systemImage: "arrow.down.circle")
+            Button { publicIP.fetch() } label: {
+                Label(publicIP.loading ? "获取中…" : "获取公网 IP", systemImage: "arrow.down.circle")
+                    .frame(maxWidth: .infinity)
             }
+            .buttonStyle(.glassProminent)
+            .tint(.teal)
             .disabled(publicIP.loading)
-        } header: {
-            Text("公网 IP")
-        } footer: {
-            Text("通过公开 IP 接口查询（多接口自动切换），归属地为 IP 数据库结果，可能与实际位置有偏差。")
+            .padding(.top, 4)
         }
     }
 
     private var lanSection: some View {
-        Section {
+        GlassSection(title: "局域网扫描", icon: "radar",
+                     footer: "扫描同网段 1-254 地址的常用端口。首次扫描需允许「本地网络」权限。只开特定端口或防火墙严格的设备可能扫不到，结果不含本机。") {
             if let wifiIP = DeviceInfo.ipAddress(interface: "en0") {
-                row("wifi", "本机 Wi-Fi IP", wifiIP)
+                GlassRow(icon: "wifi", title: "本机 Wi-Fi IP", value: wifiIP, tint: .blue)
+                GlassDivider()
             }
-            row("antenna.radiowaves.left.and.right", "状态", scanner.statusText)
+            GlassRow(icon: "antenna.radiowaves.left.and.right", title: "状态", value: scanner.statusText, tint: .teal)
             if scanner.scanning {
                 ProgressView(value: scanner.progress) {
                     Text("扫描进度 \(Int(scanner.progress * 100))%")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(.caption).foregroundStyle(.secondary).monospacedDigit()
                 }
-                Button(role: .destructive) {
-                    scanner.stop()
-                } label: {
+                .tint(.teal)
+                Button(role: .destructive) { scanner.stop() } label: {
                     Label("停止扫描", systemImage: "stop.circle")
+                        .frame(maxWidth: .infinity)
                 }
+                .buttonStyle(.glass)
+                .tint(.red)
             } else {
-                Button {
-                    scanner.start()
-                } label: {
+                Button { scanner.start() } label: {
                     Label("扫描局域网设备", systemImage: "radar")
+                        .frame(maxWidth: .infinity)
                 }
+                .buttonStyle(.glassProminent)
+                .tint(.indigo)
             }
             ForEach(scanner.devices, id: \.self) { ip in
-                row("desktopcomputer", ip, "在线")
+                GlassDivider()
+                GlassRow(icon: "desktopcomputer", title: ip, value: "在线", tint: .green)
             }
-        } header: {
-            Text("局域网扫描")
-        } footer: {
-            Text("扫描同网段 1-254 地址的常用端口。首次扫描需允许「本地网络」权限。只开特定端口或防火墙严格的设备可能扫不到，结果不含本机。")
-        }
-    }
-
-    private func row(_ icon: String, _ title: String, _ value: String) -> some View {
-        HStack {
-            Label(title, systemImage: icon)
-            Spacer()
-            Text(value)
-                .foregroundStyle(.secondary)
-                .monospacedDigit()
-                .multilineTextAlignment(.trailing)
         }
     }
 }

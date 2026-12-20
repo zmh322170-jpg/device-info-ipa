@@ -46,17 +46,13 @@ struct ContentView: View {
     var body: some View {
         TabView {
             DeviceInfoView()
-                .tabItem {
-                    Label("设备信息", systemImage: "iphone")
-                }
+                .tabItem { Label("设备信息", systemImage: "iphone") }
             SensorView()
-                .tabItem {
-                    Label("传感器", systemImage: "gyroscope")
-                }
+                .tabItem { Label("传感器", systemImage: "gyroscope") }
             NetworkView()
-                .tabItem {
-                    Label("网络", systemImage: "network")
-                }
+                .tabItem { Label("网络", systemImage: "network") }
+            NavigationStack { ChargingDashboardView() }
+                .tabItem { Label("充电", systemImage: "bolt.fill") }
         }
     }
 }
@@ -71,84 +67,76 @@ struct DeviceInfoView: View {
 
     var body: some View {
         NavigationStack {
-            List {
-                headerSection
-                deviceSection
-                BatteryChargingSection()
-                networkSection
-                storageSection
-                screenSection
-                hardwareSection
-                systemSection
-                accessibilitySection
-                copySection
+            ScrollView {
+                GlassEffectContainer(spacing: 16) {
+                    VStack(spacing: 16) {
+                        headerCard
+                        deviceSection
+                        BatteryChargingSection()
+                        networkSection
+                        storageSection
+                        screenSection
+                        hardwareSection
+                        systemSection
+                        accessibilitySection
+                        copyButton
+                    }
+                    .padding(16)
+                }
+                .id(refreshID)
             }
-            .id(refreshID)
+            .glassPageBackground()
             .navigationTitle("设备信息")
             .toolbar {
-                Button {
-                    refreshID = UUID()
-                } label: {
+                Button { refreshID = UUID() } label: {
                     Image(systemName: "arrow.clockwise")
                 }
             }
-            .refreshable {
-                refreshID = UUID()
-            }
+            .refreshable { refreshID = UUID() }
         }
         .onAppear {
             UIDevice.current.isBatteryMonitoringEnabled = true
             refreshID = UUID()
             cpu.start()
         }
-        .onDisappear {
-            cpu.stop()
-        }
+        .onDisappear { cpu.stop() }
     }
 
-    // MARK: 顶部大卡片
-
-    private var headerSection: some View {
-        Section {
-            HStack(spacing: 16) {
-                batteryRing
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(DeviceInfo.modelName)
-                        .font(.title3.bold())
-                    Text("标识 \(DeviceInfo.machineIdentifier)")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Text("\(UIDevice.current.systemName) \(UIDevice.current.systemVersion)")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                    Text("\(DeviceInfo.batteryStateText) · \(network.connectionText)")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
+    private var headerCard: some View {
+        HStack(spacing: 18) {
+            batteryRing
+            VStack(alignment: .leading, spacing: 4) {
+                Text(DeviceInfo.modelName)
+                    .font(.title2.bold())
+                Text("标识 \(DeviceInfo.machineIdentifier)")
+                    .font(.caption).foregroundStyle(.secondary)
+                Text("\(UIDevice.current.systemName) \(UIDevice.current.systemVersion)")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                Text("\(DeviceInfo.batteryStateText) · \(network.connectionText)")
+                    .font(.subheadline).foregroundStyle(.secondary)
             }
-            .padding(.vertical, 8)
+            Spacer()
         }
+        .padding(20)
+        .glassCard(cornerRadius: 28, tint: .teal.opacity(0.25))
     }
 
     private var batteryRing: some View {
         let level = DeviceInfo.batteryLevelValue
         return ZStack {
-            Circle()
-                .stroke(Color.secondary.opacity(0.2), lineWidth: 8)
+            Circle().stroke(Color.primary.opacity(0.12), lineWidth: 9)
             Circle()
                 .trim(from: CGFloat(0), to: CGFloat(max(level, 0)))
-                .stroke(batteryColor(level), style: StrokeStyle(lineWidth: 8, lineCap: .round))
+                .stroke(batteryColor(level), style: StrokeStyle(lineWidth: 9, lineCap: .round))
                 .rotationEffect(.degrees(-90))
             VStack(spacing: 0) {
                 Text(level >= 0 ? "\(Int((level * 100).rounded()))%" : "--")
-                    .font(.headline)
+                    .font(.headline).monospacedDigit()
                 Image(systemName: DeviceInfo.isCharging ? "bolt.fill" : "battery.100")
-                    .font(.caption)
-                    .foregroundStyle(batteryColor(level))
+                    .font(.caption).foregroundStyle(batteryColor(level))
             }
         }
-        .frame(width: 76, height: 76)
+        .frame(width: 80, height: 80)
     }
 
     private func batteryColor(_ level: Float) -> Color {
@@ -159,158 +147,175 @@ struct DeviceInfoView: View {
         return .green
     }
 
-    // MARK: 分组
-
     private var deviceSection: some View {
-        Section("设备") {
-            row("iphone", "设备名称", UIDevice.current.name)
-            row("iphone.gen3", "型号", DeviceInfo.modelName)
-            row("barcode", "型号标识", DeviceInfo.machineIdentifier)
-            row("gearshape", "系统", "\(UIDevice.current.systemName) \(UIDevice.current.systemVersion)")
+        GlassSection(title: "设备", icon: "iphone") {
+            GlassRow(icon: "iphone", title: "设备名称", value: UIDevice.current.name, tint: .blue)
+            GlassDivider()
+            GlassRow(icon: "iphone.gen3", title: "型号", value: DeviceInfo.modelName, tint: .indigo)
+            GlassDivider()
+            GlassRow(icon: "barcode", title: "型号标识", value: DeviceInfo.machineIdentifier, tint: .purple)
+            GlassDivider()
+            GlassRow(icon: "gearshape", title: "系统", value: "\(UIDevice.current.systemName) \(UIDevice.current.systemVersion)", tint: .gray)
             if DeviceInfo.orientationText != "未知" {
-                row("rotate.right", "朝向", DeviceInfo.orientationText)
+                GlassDivider()
+                GlassRow(icon: "rotate.right", title: "朝向", value: DeviceInfo.orientationText, tint: .cyan)
             }
         }
     }
 
     private var networkSection: some View {
-        Section("网络") {
-            row("wifi", "连接类型", network.connectionText)
+        GlassSection(title: "网络", icon: "wifi") {
+            GlassRow(icon: "wifi", title: "连接类型", value: network.connectionText, tint: .blue)
             if let wifiIP = DeviceInfo.ipAddress(interface: "en0") {
-                row("network", "Wi-Fi IP", wifiIP)
+                GlassDivider()
+                GlassRow(icon: "network", title: "Wi-Fi IP", value: wifiIP, tint: .teal)
             }
             if let cellIP = DeviceInfo.ipAddress(interface: "pdp_ip0") {
-                row("antenna.radiowaves.left.and.right", "蜂窝 IP", cellIP)
+                GlassDivider()
+                GlassRow(icon: "antenna.radiowaves.left.and.right", title: "蜂窝 IP", value: cellIP, tint: .green)
             }
             if DeviceInfo.radioTechText != "未知" {
-                row("cellularbars", "蜂窝网络", DeviceInfo.radioTechText)
+                GlassDivider()
+                GlassRow(icon: "cellularbars", title: "蜂窝网络", value: DeviceInfo.radioTechText, tint: .mint)
             }
             if network.isExpensive {
-                row("exclamationmark.triangle", "计费网络", "是（流量可能计费）")
+                GlassDivider()
+                GlassRow(icon: "exclamationmark.triangle", title: "计费网络", value: "是（流量可能计费）", tint: .orange)
             }
             if network.isConstrained {
-                row("tortoise", "低数据模式", "已开启")
+                GlassDivider()
+                GlassRow(icon: "tortoise", title: "低数据模式", value: "已开启", tint: .yellow)
             }
+            GlassDivider()
             if let ip = publicIP.ip {
-                row("globe", "公网 IP", ip)
+                GlassRow(icon: "globe", title: "公网 IP", value: ip, tint: .indigo)
                 if let location = publicIP.locationText {
-                    row("mappin.and.ellipse", "IP 归属地", location)
+                    GlassDivider()
+                    GlassRow(icon: "mappin.and.ellipse", title: "IP 归属地", value: location, tint: .pink)
                 }
                 if let org = publicIP.orgText {
-                    row("building.2", "IP 运营商", org)
+                    GlassDivider()
+                    GlassRow(icon: "building.2", title: "IP 运营商", value: org, tint: .purple)
                 }
             } else {
-                row("globe", "公网 IP", publicIP.statusText)
+                GlassRow(icon: "globe", title: "公网 IP", value: publicIP.statusText, tint: .indigo)
             }
-            Button {
-                publicIP.fetch()
-            } label: {
-                Label(publicIP.loading ? "获取中…" : "获取公网 IP 与归属地",
-                      systemImage: "arrow.down.circle")
+            Button { publicIP.fetch() } label: {
+                Label(publicIP.loading ? "获取中…" : "获取公网 IP 与归属地", systemImage: "arrow.down.circle")
+                    .frame(maxWidth: .infinity)
             }
+            .buttonStyle(.glassProminent)
+            .tint(.teal)
             .disabled(publicIP.loading)
+            .padding(.top, 4)
         }
     }
 
     private var storageSection: some View {
-        Section {
-            row("internaldrive", "总容量", DeviceInfo.totalStorageText)
-            row("internaldrive", "可用空间", DeviceInfo.freeStorageText)
-            row("internaldrive", "已用空间", DeviceInfo.usedStorageText)
+        GlassSection(title: "存储", icon: "internaldrive",
+                     footer: "可用空间按系统「重要用途」口径计算，与设置里显示接近。") {
+            GlassRow(icon: "internaldrive", title: "总容量", value: DeviceInfo.totalStorageText, tint: .blue)
+            GlassDivider()
+            GlassRow(icon: "internaldrive", title: "可用空间", value: DeviceInfo.freeStorageText, tint: .green)
+            GlassDivider()
+            GlassRow(icon: "internaldrive", title: "已用空间", value: DeviceInfo.usedStorageText, tint: .orange)
+            GlassDivider()
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
-                    Label("使用率", systemImage: "chart.pie")
+                    Text("使用率").font(.subheadline)
                     Spacer()
                     Text(DeviceInfo.storageUsageText)
-                        .foregroundStyle(.secondary)
+                        .font(.subheadline.weight(.medium)).foregroundStyle(.secondary).monospacedDigit()
                 }
                 ProgressView(value: DeviceInfo.storageUsageFraction)
-                    .tint(DeviceInfo.storageUsageFraction > 0.9 ? .red : .accentColor)
+                    .tint(DeviceInfo.storageUsageFraction > 0.9 ? .red : .teal)
             }
-        } header: {
-            Text("存储")
-        } footer: {
-            Text("可用空间按系统「重要用途」口径计算，与设置里显示接近。")
+            .padding(.vertical, 3)
         }
     }
 
     private var screenSection: some View {
-        Section("屏幕") {
-            row("rectangle.inset.filled", "分辨率", DeviceInfo.screenResolutionText)
-            row("rectangle", "逻辑尺寸", DeviceInfo.screenPointsText)
-            row("magnifyingglass", "缩放倍率", DeviceInfo.screenScaleText)
-            row("speedometer", "最高刷新率", "\(UIScreen.main.maximumFramesPerSecond) Hz")
-            row("sun.max", "亮度", DeviceInfo.brightnessText)
-            row("circle.lefthalf.filled", "外观", colorScheme == .dark ? "深色模式" : "浅色模式")
+        GlassSection(title: "屏幕", icon: "rectangle.inset.filled") {
+            GlassRow(icon: "rectangle.inset.filled", title: "分辨率", value: DeviceInfo.screenResolutionText, tint: .purple)
+            GlassDivider()
+            GlassRow(icon: "rectangle", title: "逻辑尺寸", value: DeviceInfo.screenPointsText, tint: .indigo)
+            GlassDivider()
+            GlassRow(icon: "magnifyingglass", title: "缩放倍率", value: DeviceInfo.screenScaleText, tint: .blue)
+            GlassDivider()
+            GlassRow(icon: "speedometer", title: "最高刷新率", value: "\(UIScreen.main.maximumFramesPerSecond) Hz", tint: .cyan)
+            GlassDivider()
+            GlassRow(icon: "sun.max", title: "亮度", value: DeviceInfo.brightnessText, tint: .yellow)
+            GlassDivider()
+            GlassRow(icon: "circle.lefthalf.filled", title: "外观", value: colorScheme == .dark ? "深色模式" : "浅色模式", tint: .gray)
         }
     }
 
     private var hardwareSection: some View {
-        Section("硬件") {
-            row("memorychip", "内存总量", DeviceInfo.memoryText)
+        GlassSection(title: "硬件", icon: "cpu") {
+            GlassRow(icon: "memorychip", title: "内存总量", value: DeviceInfo.memoryText, tint: .teal)
             if DeviceInfo.availableMemoryText != "未知" {
-                row("memorychip", "可用内存（估算）", DeviceInfo.availableMemoryText)
+                GlassDivider()
+                GlassRow(icon: "memorychip", title: "可用内存（估算）", value: DeviceInfo.availableMemoryText, tint: .mint)
             }
-            row("cpu", "CPU 核心数", "\(ProcessInfo.processInfo.processorCount) 核")
-            row("cpu", "活跃核心数", "\(ProcessInfo.processInfo.activeProcessorCount) 核")
+            GlassDivider()
+            GlassRow(icon: "cpu", title: "CPU 核心数", value: "\(ProcessInfo.processInfo.processorCount) 核", tint: .blue)
+            GlassDivider()
+            GlassRow(icon: "cpu", title: "活跃核心数", value: "\(ProcessInfo.processInfo.activeProcessorCount) 核", tint: .indigo)
             if let usage = cpu.usagePercent {
+                GlassDivider()
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
-                        Label("CPU 占用率", systemImage: "gauge.with.dots.needle.50percent")
+                        Text("CPU 占用率").font(.subheadline)
                         Spacer()
                         Text(String(format: "%.1f%%", usage))
-                            .foregroundStyle(.secondary)
-                            .monospacedDigit()
+                            .font(.subheadline.weight(.medium)).foregroundStyle(.secondary).monospacedDigit()
                     }
                     ProgressView(value: usage / 100)
-                        .tint(usage > 80 ? .red : .accentColor)
+                        .tint(usage > 80 ? .red : .teal)
                 }
+                .padding(.vertical, 3)
             }
-            row("thermometer.medium", "热状态", DeviceInfo.thermalStateText)
+            GlassDivider()
+            GlassRow(icon: "thermometer.medium", title: "热状态", value: DeviceInfo.thermalStateText, tint: .orange)
         }
     }
 
     private var systemSection: some View {
-        Section("系统") {
-            row("clock", "已运行时间", DeviceInfo.uptimeText)
-            row("globe", "语言", DeviceInfo.languageText)
-            row("map", "地区", DeviceInfo.regionText)
-            row("clock.badge", "时区", DeviceInfo.timeZoneText)
+        GlassSection(title: "系统", icon: "gearshape.2") {
+            GlassRow(icon: "clock", title: "已运行时间", value: DeviceInfo.uptimeText, tint: .blue)
+            GlassDivider()
+            GlassRow(icon: "globe", title: "语言", value: DeviceInfo.languageText, tint: .teal)
+            GlassDivider()
+            GlassRow(icon: "map", title: "地区", value: DeviceInfo.regionText, tint: .green)
+            GlassDivider()
+            GlassRow(icon: "clock.badge", title: "时区", value: DeviceInfo.timeZoneText, tint: .indigo)
         }
     }
 
     private var accessibilitySection: some View {
-        Section("辅助功能") {
-            row("speaker.wave.2", "旁白 VoiceOver", UIAccessibility.isVoiceOverRunning ? "已开启" : "未开启")
-            row("figure.walk.motion", "减弱动态效果", UIAccessibility.isReduceMotionEnabled ? "已开启" : "未开启")
-            row("bold", "粗体文本", UIAccessibility.isBoldTextEnabled ? "已开启" : "未开启")
-            row("textformat.size", "字体大小", DeviceInfo.contentSizeText)
+        GlassSection(title: "辅助功能", icon: "accessibility") {
+            GlassRow(icon: "speaker.wave.2", title: "旁白 VoiceOver", value: UIAccessibility.isVoiceOverRunning ? "已开启" : "未开启", tint: .purple)
+            GlassDivider()
+            GlassRow(icon: "figure.walk.motion", title: "减弱动态效果", value: UIAccessibility.isReduceMotionEnabled ? "已开启" : "未开启", tint: .pink)
+            GlassDivider()
+            GlassRow(icon: "bold", title: "粗体文本", value: UIAccessibility.isBoldTextEnabled ? "已开启" : "未开启", tint: .blue)
+            GlassDivider()
+            GlassRow(icon: "textformat.size", title: "字体大小", value: DeviceInfo.contentSizeText, tint: .teal)
         }
     }
 
-    private var copySection: some View {
-        Section {
-            Button {
-                UIPasteboard.general.string = DeviceInfo.allInfoText(network: network.connectionText)
-                copied = true
-                DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
-                    copied = false
-                }
-            } label: {
-                Label(copied ? "已复制" : "一键复制全部信息",
-                      systemImage: copied ? "checkmark.circle.fill" : "doc.on.doc")
-            }
+    private var copyButton: some View {
+        Button {
+            UIPasteboard.general.string = DeviceInfo.allInfoText(network: network.connectionText)
+            copied = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { copied = false }
+        } label: {
+            Label(copied ? "已复制" : "一键复制全部信息",
+                  systemImage: copied ? "checkmark.circle.fill" : "doc.on.doc")
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 4)
         }
-    }
-
-    private func row(_ icon: String, _ title: String, _ value: String) -> some View {
-        HStack {
-            Label(title, systemImage: icon)
-            Spacer()
-            Text(value)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.trailing)
-        }
+        .buttonStyle(.glass)
     }
 }
 
