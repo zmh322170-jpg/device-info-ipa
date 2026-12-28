@@ -238,7 +238,7 @@ struct NetworkView: View {
                     SIMDetailSection()
                     publicIPSection
                     SpeedTestSection()
-                    DNSPortSection()
+                    DNSSection()
                     TrafficSection()
                 }
                 .padding(.horizontal, DS.pagePadding)
@@ -279,25 +279,24 @@ struct NetworkView: View {
         .glassCard()
     }
 
+    @ViewBuilder
     private var connectionSection: some View {
-        GlassSection(title: "当前连接", icon: "wifi", tint: .blue) {
-            GlassRow(icon: "wifi", title: "连接类型", value: network.connectionText, tint: .blue)
-            if DeviceInfo.radioTechText != "未知" {
-                GlassDivider()
-                GlassRow(icon: "cellularbars", title: "蜂窝网络", value: DeviceInfo.radioTechText, tint: .blue)
-            }
-            if let vpnIP = NetworkDetail.ipv4Addresses()
-                .first(where: { $0.label == "VPN IP" })?.address {
-                GlassDivider()
-                GlassRow(icon: "lock.shield", title: "VPN IP", value: vpnIP, tint: .purple)
-            }
-            if network.isExpensive {
-                GlassDivider()
-                GlassRow(icon: "exclamationmark.triangle", title: "计费网络", value: "是（流量可能计费）", tint: .orange)
-            }
-            if network.isConstrained {
-                GlassDivider()
-                GlassRow(icon: "tortoise", title: "低数据模式", value: "已开启", tint: .gray)
+        let vpnIP = NetworkDetail.ipv4Addresses()
+            .first(where: { $0.label == "VPN IP" })?.address
+        if vpnIP != nil || network.isExpensive || network.isConstrained {
+            GlassSection(title: "连接状态", icon: "wifi", tint: .blue) {
+                if let vpnIP {
+                    GlassRow(icon: "lock.shield", title: "VPN IP", value: vpnIP, tint: .purple)
+                }
+                if network.isExpensive {
+                    if vpnIP != nil { GlassDivider() }
+                    GlassRow(icon: "exclamationmark.triangle", title: "计费网络",
+                             value: "是（流量可能计费）", tint: .orange)
+                }
+                if network.isConstrained {
+                    if vpnIP != nil || network.isExpensive { GlassDivider() }
+                    GlassRow(icon: "tortoise", title: "低数据模式", value: "已开启", tint: .gray)
+                }
             }
         }
     }

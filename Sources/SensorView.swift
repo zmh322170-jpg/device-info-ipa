@@ -2,94 +2,40 @@ import SwiftUI
 import UIKit
 import CoreMotion
 
-// MARK: - 传感器数据
+// MARK: - 气压计（传感器页只保留真能看的项目）
 
 final class SensorManager: ObservableObject {
-    // 加速度计（g）
-    @Published var accel: (x: Double, y: Double, z: Double)?
-    // 陀螺仪（rad/s）
-    @Published var gyro: (x: Double, y: Double, z: Double)?
-    // 姿态角（度）
-    @Published var attitude: (roll: Double, pitch: Double, yaw: Double)?
-    // 磁力计（µT）
-    @Published var magnetic: (x: Double, y: Double, z: Double)?
-    // 重力方向（水平仪用）
-    @Published var gravity: (x: Double, y: Double) = (0, 0)
-    // 气压（kPa）与相对海拔变化（米）
     @Published var pressure: Double?
     @Published var relativeAltitude: Double?
     @Published var pressureHistory: [Double] = []
-
-    @Published var accelAvailable = true
-    @Published var gyroAvailable = true
-    @Published var motionAvailable = true
-    @Published var magnetAvailable = true
     @Published var altimeterAvailable = true
 
-    private let motion = CMMotionManager()
     private let altimeter = CMAltimeter()
     private var running = false
+    private var lastPublish = Date.distantPast
 
     func start() {
         guard !running else { return }
         running = true
-
-        accelAvailable = motion.isAccelerometerAvailable
-        gyroAvailable = motion.isGyroAvailable
-        motionAvailable = motion.isDeviceMotionAvailable
-        magnetAvailable = motion.isMagnetometerAvailable
         altimeterAvailable = CMAltimeter.isRelativeAltitudeAvailable()
-
-        let interval = 0.2 // 约 5Hz，够实时且少重绘
-
-        if accelAvailable {
-            motion.accelerometerUpdateInterval = interval
-            motion.startAccelerometerUpdates(to: .main) { [weak self] data, _ in
-                guard let a = data?.acceleration else { return }
-                self?.accel = (a.x, a.y, a.z)
+        guard altimeterAvailable else { return }
+        altimeter.startRelativeAltitudeUpdates(to: .main) { [weak self] data, _ in
+            guard let self, let data else { return }
+            let now = Date()
+            guard now.timeIntervalSince(self.lastPublish) >= 1 else { return }
+            self.lastPublish = now
+            let value = data.pressure.doubleValue
+            if self.pressure == nil || abs((self.pressure ?? 0) - value) >= 0.01 {
+                self.pressure = value
             }
-        }
-
-        if gyroAvailable {
-            motion.gyroUpdateInterval = interval
-            motion.startGyroUpdates(to: .main) { [weak self] data, _ in
-                guard let r = data?.rotationRate else { return }
-                self?.gyro = (r.x, r.y, r.z)
+            let altitude = data.relativeAltitude.doubleValue
+            if self.relativeAltitude == nil
+                || abs((self.relativeAltitude ?? 0) - altitude) >= 0.05 {
+                self.relativeAltitude = altitude
             }
-        }
-
-        if motionAvailable {
-            motion.deviceMotionUpdateInterval = interval
-            motion.startDeviceMotionUpdates(using: .xArbitraryZVertical, to: .main) { [weak self] data, _ in
-                guard let d = data else { return }
-                let toDeg = 180.0 / Double.pi
-                self?.attitude = (d.attitude.roll * toDeg,
-                                  d.attitude.pitch * toDeg,
-                                  d.attitude.yaw * toDeg)
-                self?.gravity = (d.gravity.x, d.gravity.y)
-                let field = d.magneticField.field
-                self?.magnetic = (field.x, field.y, field.z)
-            }
-        } else if magnetAvailable {
-            // 无设备姿态融合时退回原始磁力计
-            motion.magnetometerUpdateInterval = interval
-            motion.startMagnetometerUpdates(to: .main) { [weak self] data, _ in
-                guard let f = data?.magneticField else { return }
-                self?.magnetic = (f.x, f.y, f.z)
-            }
-        }
-
-        if altimeterAvailable {
-            altimeter.startRelativeAltitudeUpdates(to: .main) { [weak self] data, _ in
-                guard let d = data else { return }
-                self?.pressure = d.pressure.doubleValue
-                self?.relativeAltitude = d.relativeAltitude.doubleValue
-                if let self {
-                    self.pressureHistory.append(d.pressure.doubleValue)
-                    if self.pressureHistory.count > 120 {
-                        self.pressureHistory.removeFirst(self.pressureHistory.count - 120)
-                    }
-                }
+            self.pressureHistory.append(value)
+            if self.pressureHistory.count > 60 {
+                self.pressureHistory.removeFirst(self.pressureHistory.count - 60)
             }
         }
     }
@@ -97,15 +43,9 @@ final class SensorManager: ObservableObject {
     func stop() {
         guard running else { return }
         running = false
-        motion.stopAccelerometerUpdates()
-        motion.stopGyroUpdates()
-        motion.stopDeviceMotionUpdates()
-        motion.stopMagnetometerUpdates()
         altimeter.stopRelativeAltitudeUpdates()
     }
 }
-
-// MARK: - 界面
 
 struct SensorView: View {
     @StateObject private var sensors = SensorManager()
@@ -114,17 +54,13 @@ struct SensorView: View {
         NavigationStack {
             ScrollView {
                 LazyVStack(spacing: DS.cardSpacing) {
-                        if sensors.motionAvailable { levelSection }
-                        if sensors.accelAvailable, sensors.accel != nil { accelSection }
-                        if sensors.gyroAvailable, sensors.gyro != nil { gyroSection }
-                        if sensors.motionAvailable, sensors.attitude != nil { attitudeSection }
-                        if sensors.magnetic != nil { magneticSection }
-                        if sensors.altimeterAvailable, sensors.pressure != nil { altimeterSection }
                     CompassSection()
-                    GPSSection()
+                    if sensors.altimeterAvailable, sensors.pressure != nil {
+                        altimeterSection
+                    }
                     AmbientLightSection()
-                    NoiseSection()
                     StepSection()
+                    GPSSection()
                 }
                 .padding(.horizontal, DS.pagePadding)
                 .padding(.vertical, 8)
@@ -134,109 +70,6 @@ struct SensorView: View {
         }
         .onAppear { sensors.start() }
         .onDisappear { sensors.stop() }
-    }
-
-    private var levelSection: some View {
-        GlassSection(title: "气泡水平仪", icon: "level", tint: .teal,
-                     footer: "把手机平放，气泡居中即水平。") {
-            HStack { Spacer(); bubbleLevel; Spacer() }
-                .padding(.vertical, 6)
-            if let a = sensors.attitude {
-                HStack(spacing: 10) {
-                    AxisTile(axis: "左右倾斜", value: attitudeText(a.roll), tint: .teal)
-                    AxisTile(axis: "前后倾斜", value: attitudeText(a.pitch), tint: .cyan)
-                }
-            }
-        }
-    }
-
-    private var bubbleLevel: some View {
-        let diameter: CGFloat = 190
-        let bubble: CGFloat = 38
-        let maxOffset: CGFloat = (diameter - bubble) / 2 - 6
-        let dx = CGFloat(clamp(-sensors.gravity.x, -1, 1)) * maxOffset
-        let dy = CGFloat(clamp(sensors.gravity.y, -1, 1)) * maxOffset
-        let centered = abs(sensors.gravity.x) < 0.02 && abs(sensors.gravity.y) < 0.02
-
-        return ZStack {
-            Circle()
-                .fill(DS.tileFill)
-            Circle()
-                .stroke(Color.primary.opacity(0.15), lineWidth: 1)
-                .frame(width: diameter * 0.55, height: diameter * 0.55)
-            Rectangle().fill(Color.primary.opacity(0.12)).frame(width: diameter, height: 1)
-            Rectangle().fill(Color.primary.opacity(0.12)).frame(width: 1, height: diameter)
-            Circle()
-                .stroke(centered ? Color.green : Color.primary.opacity(0.35), lineWidth: 2)
-                .frame(width: bubble + 8, height: bubble + 8)
-            // 玻璃气泡
-            Circle()
-                .fill(centered ? Color.green : Color.blue)
-                .frame(width: bubble, height: bubble)
-                .offset(x: dx, y: dy)
-                .animation(.easeOut(duration: 0.12), value: dx)
-                .animation(.easeOut(duration: 0.12), value: dy)
-        }
-        .frame(width: diameter, height: diameter)
-        .background(Color(uiColor: .systemGroupedBackground), in: Circle())
-        .overlay(Circle().strokeBorder(Color(uiColor: .separator).opacity(0.5), lineWidth: 0.5))
-    }
-
-    private var accelSection: some View {
-        GlassSection(title: "加速度计（g）", icon: "move.3d", tint: .red) {
-            if let a = sensors.accel {
-                HStack(spacing: 10) {
-                    AxisTile(axis: "X", value: fmt(a.x), tint: .red)
-                    AxisTile(axis: "Y", value: fmt(a.y), tint: .green)
-                    AxisTile(axis: "Z", value: fmt(a.z), tint: .blue)
-                }
-            }
-        }
-    }
-
-    private var gyroSection: some View {
-        GlassSection(title: "陀螺仪（rad/s）", icon: "gyroscope", tint: .purple) {
-            if let g = sensors.gyro {
-                HStack(spacing: 10) {
-                    AxisTile(axis: "X", value: fmt(g.x), tint: .red)
-                    AxisTile(axis: "Y", value: fmt(g.y), tint: .green)
-                    AxisTile(axis: "Z", value: fmt(g.z), tint: .blue)
-                }
-            }
-        }
-    }
-
-    private var attitudeSection: some View {
-        GlassSection(title: "设备姿态（度）", icon: "rotate.3d", tint: .indigo) {
-            if let a = sensors.attitude {
-                HStack(spacing: 10) {
-                    AxisTile(axis: "横滚", value: attitudeText(a.roll), tint: .purple)
-                    AxisTile(axis: "俯仰", value: attitudeText(a.pitch), tint: .indigo)
-                    AxisTile(axis: "偏航", value: attitudeText(a.yaw), tint: .pink)
-                }
-            }
-        }
-    }
-
-    private var magneticSection: some View {
-        GlassSection(title: "磁力计（µT）", icon: "magnet", tint: .pink,
-                     footer: "原始磁场数值，靠近磁铁或电器会明显变化。") {
-            if let m = sensors.magnetic {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(magneticTotalText)
-                        .dsNumber(size: 36, weight: .bold)
-                    Text("总强度")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                }
-                HStack(spacing: 10) {
-                    AxisTile(axis: "X", value: fmt(m.x, digits: 1), tint: .red)
-                    AxisTile(axis: "Y", value: fmt(m.y, digits: 1), tint: .green)
-                    AxisTile(axis: "Z", value: fmt(m.z, digits: 1), tint: .blue)
-                }
-            }
-        }
     }
 
     private var altimeterSection: some View {
@@ -261,20 +94,6 @@ struct SensorView: View {
         }
     }
 
-    private func fmt(_ value: Double, digits: Int = 3) -> String {
-        String(format: "%.\(digits)f", value)
-    }
-
-    private func attitudeText(_ value: Double) -> String {
-        String(format: "%.1f°", value)
-    }
-
-    private var magneticTotalText: String {
-        guard let m = sensors.magnetic else { return "" }
-        let total = (m.x * m.x + m.y * m.y + m.z * m.z).squareRoot()
-        return String(format: "%.1f µT", total)
-    }
-
     private var pressureText: String {
         guard let pressure = sensors.pressure else { return "" }
         return String(format: "%.2f kPa", pressure)
@@ -283,9 +102,5 @@ struct SensorView: View {
     private var altitudeText: String {
         guard let altitude = sensors.relativeAltitude else { return "" }
         return String(format: "%+.2f 米", altitude)
-    }
-
-    private func clamp(_ value: Double, _ lower: Double, _ upper: Double) -> Double {
-        min(max(value, lower), upper)
     }
 }

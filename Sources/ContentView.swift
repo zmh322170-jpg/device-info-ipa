@@ -56,18 +56,20 @@ final class NetworkMonitor: ObservableObject {
 // MARK: - 界面
 
 struct ContentView: View {
+    @State private var selection = 0
     var body: some View {
-        TabView {
-            DashboardView()
-                .tabItem { Label("总览", systemImage: "square.grid.2x2") }
-            HardwareView()
-                .tabItem { Label("硬件", systemImage: "cpu") }
-            SensorView()
-                .tabItem { Label("传感器", systemImage: "gyroscope") }
-            NetworkView()
-                .tabItem { Label("网络", systemImage: "network") }
-            ToolsView()
-                .tabItem { Label("工具", systemImage: "wrench.and.screwdriver") }
+        // 只保留当前页存活：切走的页面定时器/传感器全部停掉，避免多页叠加掉帧
+        TabView(selection: $selection) {
+            Group { if selection == 0 { DashboardView() } else { Color.clear } }
+                .tabItem { Label("总览", systemImage: "square.grid.2x2") }.tag(0)
+            Group { if selection == 1 { HardwareView() } else { Color.clear } }
+                .tabItem { Label("硬件", systemImage: "cpu") }.tag(1)
+            Group { if selection == 2 { SensorView() } else { Color.clear } }
+                .tabItem { Label("传感器", systemImage: "gyroscope") }.tag(2)
+            Group { if selection == 3 { NetworkView() } else { Color.clear } }
+                .tabItem { Label("网络", systemImage: "network") }.tag(3)
+            Group { if selection == 4 { ToolsView() } else { Color.clear } }
+                .tabItem { Label("工具", systemImage: "wrench.and.screwdriver") }.tag(4)
         }
         .tint(DS.accent)
     }
@@ -79,10 +81,7 @@ struct HardwareView: View {
     @Environment(\.colorScheme) private var colorScheme
     @StateObject private var cpu = CPUUsageManager()
     @StateObject private var chipPower = ChargingPowerManager()
-    @StateObject private var network = NetworkMonitor()
     @State private var refreshID = UUID()
-    @State private var copied = false
-    @State private var showAllChipSensors = false
 
     var body: some View {
         NavigationStack {
@@ -95,12 +94,8 @@ struct HardwareView: View {
                     memorySection
                     PerformanceSection()
                     BatteryDetailSection(power: chipPower)
-                    BatteryHealthSection()
                     storageSection
                     screenSection
-                    chipTemperatureSection
-                    HardwareTestSection()
-                    copyButton
                 }
                 .padding(.horizontal, DS.pagePadding)
                 .padding(.vertical, 8)
@@ -177,6 +172,11 @@ struct HardwareView: View {
                          fraction: usage / 100,
                          tint: usage > 80 ? .red : .blue)
             }
+            GlassDivider()
+            GlassRow(icon: "thermometer.medium", title: "系统热状态",
+                     value: DeviceInfo.thermalStateText, tint: .orange)
+            Text("CPU/GPU 温度 iOS 不公开给普通 App，这里只显示系统热状态，不编造度数。")
+                .font(.caption).foregroundStyle(.secondary)
         }
     }
 
@@ -188,86 +188,14 @@ struct HardwareView: View {
                 GlassDivider()
                 GlassRow(icon: "memorychip", title: "可用内存（估算）",
                          value: DeviceInfo.availableMemoryText, tint: .mint)
-            }
-        }
-    }
-
-    /// 芯片温度：从 HID 温度传感器挑 CPU/GPU/SoC 相关键（电池温度在电池详情卡，不重复）
-    private var chipSensors: [TempSensorReading] {
-        (chipPower.info?.temperatureSensors ?? [])
-            .filter { Self.isChipSensor($0) }
-            .sorted { $0.value > $1.value }
-    }
-
-    private static func isChipSensor(_ sensor: TempSensorReading) -> Bool {
-        let name = sensor.name.lowercased()
-        // 先排除非芯片类（电池/充电/相机/射频/无线线圈/存储/屏幕/机身）
-        let excluded = ["battery", "batt", "gauge", "gas", "cell", "pack",
-                        "charger", "chg", "tcpm", "usb", "vbus", "tq0",
-                        "cam", "modem", "baseband", "wifi", "antenna",
-                        "cellular", "nfc", "uwb", "radio", "wlc", "coil",
-                        "magsafe", "wireless", "nand", "ssd", "flash", "nvme",
-                        "display", "lcd", "oled", "backlight",
-                        "skin", "chassis", "enclosure", "front", "back", "rear"]
-        if excluded.contains(where: { name.contains($0) }) { return false }
-        let chipKeys = ["cpu", "gpu", "soc", "tdie", "tcal", "ane", "pmu",
-                        "die", "pacc", "eacc", "isp", "mtr", "pmgr", "amc", "odts"]
-        return chipKeys.contains { name.contains($0) }
-    }
-
-    private static func chipLabel(_ sensor: TempSensorReading) -> String {
-        let name = sensor.name.lowercased()
-        if name.contains("gpu") { return "GPU · \(sensor.name)" }
-        if name.contains("cpu") || name.contains("pacc") || name.contains("eacc") {
-            return "CPU · \(sensor.name)"
-        }
-        if name.contains("ane") { return "神经引擎 · \(sensor.name)" }
-        return sensor.key.isEmpty ? sensor.name : "\(sensor.name) · \(sensor.key)"
-    }
-
-    private var chipTemperatureSection: some View {
-        GlassSection(title: "芯片温度", icon: "thermometer.medium", tint: .orange) {
-            GlassRow(icon: "thermometer.medium", title: "热状态",
-                     value: DeviceInfo.thermalStateText, tint: .orange)
-            if let hottest = chipSensors.first {
                 GlassDivider()
-                GlassRow(icon: "cpu", title: "芯片最高温",
-                         value: String(format: "%.1f °C", hottest.value),
-                         tint: .red)
+                BarGauge(label: "内存占用（估算）",
+                         valueText: DeviceInfo.memoryUsageText,
+                         fraction: DeviceInfo.memoryUsageFraction,
+                         tint: DeviceInfo.memoryUsageFraction > 0.9 ? .red : .teal)
             }
-            if chipSensors.count > 1 {
-                GlassDivider()
-                Button {
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        showAllChipSensors.toggle()
-                    }
-                } label: {
-                    HStack {
-                        Text(showAllChipSensors
-                             ? "收起全部传感器"
-                             : "展开全部传感器（\(chipSensors.count) 个）")
-                            .font(.system(size: 15, weight: .medium))
-                        Spacer()
-                        Image(systemName: showAllChipSensors
-                              ? "chevron.up" : "chevron.down")
-                            .font(.system(size: 13, weight: .semibold))
-                    }
-                    .frame(minHeight: 36)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(DS.accent)
-            }
-            if showAllChipSensors {
-                ForEach(chipSensors) { sensor in
-                    GlassDivider()
-                    GlassRow(icon: "thermometer.medium",
-                             title: Self.chipLabel(sensor),
-                             value: String(format: "%.1f °C", sensor.value),
-                             tint: sensor.value >= 45 ? .red
-                                 : (sensor.value >= 38 ? .orange : .green))
-                }
-            }
+            Text("内存温度 iOS 不公开，不显示。")
+                .font(.caption).foregroundStyle(.secondary)
         }
     }
 
@@ -279,6 +207,11 @@ struct HardwareView: View {
             GlassRow(icon: "internaldrive", title: "可用空间", value: DeviceInfo.freeStorageText, tint: .green)
             GlassDivider()
             GlassRow(icon: "internaldrive", title: "已用空间", value: DeviceInfo.usedStorageText, tint: .orange)
+            if let temp = chipPower.info?.storageTemperatureC {
+                GlassDivider()
+                GlassRow(icon: "thermometer.medium", title: "存储温度",
+                         value: String(format: "%.1f °C", temp), tint: .orange)
+            }
             GlassDivider()
             BarGauge(label: "使用率",
                      valueText: DeviceInfo.storageUsageText,
@@ -303,20 +236,6 @@ struct HardwareView: View {
         }
     }
 
-    private var copyButton: some View {
-        Button {
-            UIPasteboard.general.string = DeviceInfo.allInfoText(network: network.connectionText)
-            copied = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { copied = false }
-        } label: {
-            Label(copied ? "已复制" : "一键复制全部信息",
-                  systemImage: copied ? "checkmark.circle.fill" : "doc.on.doc")
-                .font(.system(size: 16, weight: .semibold))
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 7)
-        }
-        .buttonStyle(.glass)
-    }
 }
 
 struct DeviceInfoView: View {
@@ -634,6 +553,28 @@ enum DeviceInfo {
         formatBytes(Int64(ProcessInfo.processInfo.physicalMemory))
     }
 
+    static var memoryUsageFraction: Double {
+        let total = Double(ProcessInfo.processInfo.physicalMemory)
+        guard total > 0, let avail = availableMemoryBytes else { return 0 }
+        return min(max(1 - Double(avail) / total, 0), 1)
+    }
+    static var memoryUsageText: String {
+        String(format: "%.0f%%", memoryUsageFraction * 100)
+    }
+    static var availableMemoryBytes: UInt64? {
+        var stats = vm_statistics64()
+        var count = mach_msg_type_number_t(
+            MemoryLayout<vm_statistics64>.size / MemoryLayout<integer_t>.size)
+        let result = withUnsafeMutablePointer(to: &stats) { pointer in
+            pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { rebound in
+                host_statistics64(mach_host_self(), HOST_VM_INFO64, rebound, &count)
+            }
+        }
+        guard result == KERN_SUCCESS else { return nil }
+        let pages = UInt64(stats.free_count) + UInt64(stats.inactive_count)
+            + UInt64(stats.speculative_count)
+        return pages * UInt64(vm_kernel_page_size)
+    }
     static var availableMemoryText: String {
         var stats = vm_statistics64()
         var count = mach_msg_type_number_t(

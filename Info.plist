@@ -36,17 +36,13 @@
 		</dict>
 	</dict>
 	<key>NSCameraUsageDescription</key>
-	<string>用于通过摄像头曝光参数估算环境光强弱，不拍摄或保存照片。</string>
+	<string>用于估算环境光强弱和闪光灯自检，不拍摄或保存照片。</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>用于读取当前 Wi-Fi 名称和信号，并显示 GPS 经纬度、海拔、速度、航向与指南针方向。</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>用于在传感器页面测量环境噪音分贝，不保存录音。</string>
+	<string>用于测量环境噪音和麦克风自检，不保存录音。</string>
 	<key>NSMotionUsageDescription</key>
 	<string>用于读取气压计数据，在传感器页面显示气压和相对海拔变化。</string>
-	<key>UIBackgroundModes</key>
-	<array>
-		<string>audio</string>
-	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

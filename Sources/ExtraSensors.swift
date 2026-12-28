@@ -17,7 +17,9 @@ final class LocationManager: NSObject, ObservableObject, CLLocationManagerDelega
     override init() {
         super.init()
         manager.delegate = self
-        manager.desiredAccuracy = kCLLocationAccuracyBest
+        manager.desiredAccuracy = kCLLocationAccuracyNearestTenMeters
+        manager.distanceFilter = 5
+        manager.headingFilter = 2
     }
 
     func start() {
@@ -225,7 +227,7 @@ final class AmbientLightManager: NSObject, ObservableObject,
 
     private func startPolling() {
         timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+        timer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
             self?.poll()
         }
         poll()
@@ -326,7 +328,8 @@ final class CPUUsageManager: ObservableObject {
             let busyDelta = Double(current.busy &- previous.busy)
             let totalDelta = Double(current.total &- previous.total)
             if totalDelta > 0 {
-                usagePercent = min(max(busyDelta / totalDelta * 100, 0), 100)
+                let value = (min(max(busyDelta / totalDelta * 100, 0), 100)).rounded()
+                if usagePercent != value { usagePercent = value }
             }
         }
         previous = current
@@ -362,30 +365,45 @@ final class CPUUsageManager: ObservableObject {
     }
 }
 
-// MARK: - 电池详情数据（私有接口，动态加载，读不到不崩溃）
+// MARK: - 电池与温度传感器数据
 
-struct ChargingPowerInfo {
-    var batteryVoltage: Double?   // 伏
-    var batteryCurrent: Double?   // 安，原始值正=进电池（充电）；界面显示时取反
-    var temperatureC: Double?     // 电池温度 °C（gas gauge 热点探头 TG0B，无则中位数）
-    var cellTemperatureC: Double? // 电芯温度 °C（gas gauge 电芯探头 TG0C/TG0H/TG0V 中位数）
+struct ChargingPowerInfo: Equatable {
+    var batteryVoltage: Double?
+    /// 原始进电池电流（A，正=充电）。未充电时系统读数为 0，且没有放电传感器。
+    var batteryCurrent: Double?
+    /// 电池温度：gas gauge 四键中位数。
+    var batteryTemperatureC: Double?
+    /// 电池热点：TG0B 明显高于中位数时才有值。
+    var batteryHotspotC: Double?
+    var chargerTemperatureC: Double?
+    /// PMU die 探头组最高温（排除 tcal 校准常数），不是 CPU/芯片温度。
+    var pmuDieMaxC: Double?
+    /// 只有真机原始清单确实读到 NAND 探头时才有值。
+    var storageTemperatureC: Double?
     var temperatureSensors: [TempSensorReading] = []
+
+    var chargingPowerW: Double? {
+        guard let voltage = batteryVoltage, let current = batteryCurrent,
+              current > 0.005 else { return nil }
+        return voltage * current
+    }
 }
 
-struct TempSensorReading: Identifiable {
+struct TempSensorReading: Identifiable, Equatable {
     let name: String
     let key: String
     let value: Double
     var id: String { key.isEmpty ? name : key }
+    var isCalibrationConstant: Bool {
+        key == "TP0Z" || name.lowercased().contains("tcal")
+    }
 }
 
-// MARK: - HID 电源/温度传感器（参考 MiniWatts 开源项目 Apache-2.0 的读取方法）
-//
-// AppleSmartBattery 属性在沙盒里被系统过滤（真机全不可用），改走私有
-// IOHIDEventSystemClient：电源页 0xff08（usage 2=电流 A，3=电压 V），
-// 厂商页 0xff00 usage 5=温度 °C。服务 LocationID 是四字母 SMC 键
-// （IQ0B=进电池电流，VQ0l/VP0u=电池电压，gas gauge battery=电池温度探头组）。
-// 沙盒进程只能建一个 client，第二个起全返回 NaN，所以单例复用。
+// MARK: - HID 电源/温度传感器
+// 读法参考 MiniWatts（Apache-2.0）公开说明并按真机核实结论修正：
+// 电源页 0xff08 usage 2=电流、3=电压；温度页 0xff00 usage 5。
+// 每种 matching 单独复制并立即读取，不改 matching 后再读旧服务。
+// 同键双份服务取平均；IQ0B/VQ0l 连读 4 次再平均减抖动。
 
 final class HIDPowerSensors {
     static let shared = HIDPowerSensors()
@@ -397,12 +415,11 @@ final class HIDPowerSensors {
     private typealias CopyEventFn = @convention(c) (CFTypeRef, Int64, Int32, Int64) -> Unmanaged<CFTypeRef>?
     private typealias GetFloatFn = @convention(c) (CFTypeRef, Int32) -> Double
 
-    private struct Service {
-        let ref: CFTypeRef
+    private struct Reading {
         let name: String
         let key: String
         let usage: Int
-        let eventType: Int64
+        let value: Double
     }
 
     private let client: CFTypeRef?
@@ -411,7 +428,6 @@ final class HIDPowerSensors {
     private let copyProperty: CopyPropertyFn?
     private let copyEvent: CopyEventFn?
     private let getFloat: GetFloatFn?
-    private var services: [Service] = []
     private let lock = NSLock()
 
     private init() {
@@ -430,32 +446,36 @@ final class HIDPowerSensors {
         copyEvent = sym("IOHIDServiceClientCopyEvent", CopyEventFn.self)
         getFloat = sym("IOHIDEventGetFloatValue", GetFloatFn.self)
         client = create?(kCFAllocatorDefault)?.takeRetainedValue()
-        rescanLocked()
     }
 
-    /// 每次读取前重扫：部分电源传感器插线后才出现。
-    private func rescanLocked() {
-        guard client != nil else { services = []; return }
-        services = discover(page: 0xff08, usage: nil, eventType: 25)
-            + discover(page: 0xff00, usage: 5, eventType: 15)
-    }
-
-    private func discover(page: Int, usage: Int?, eventType: Int64) -> [Service] {
-        guard let client, let setMatching, let copyServices, let copyProperty else { return [] }
-        var matching: [String: Any] = ["PrimaryUsagePage": page]
-        if let usage { matching["PrimaryUsage"] = usage }
+    private func readMatching(page: Int, usage: Int, eventType: Int64) -> [Reading] {
+        guard let client, let setMatching, let copyServices,
+              let copyProperty, let copyEvent, let getFloat else { return [] }
+        let matching: [String: Any] = ["PrimaryUsagePage": page, "PrimaryUsage": usage]
         setMatching(client, matching as CFDictionary)
         let refs = copyServices(client)?.takeRetainedValue() as? [CFTypeRef] ?? []
-        return refs.map { ref in
+        var readings: [Reading] = []
+        readings.reserveCapacity(refs.count)
+        for ref in refs {
             let name = copyProperty(ref, "Product" as CFString)?
                 .takeRetainedValue() as? String ?? "?"
             let location = (copyProperty(ref, "LocationID" as CFString)?
                 .takeRetainedValue() as? NSNumber)?.uint32Value ?? 0
-            let usageValue = (copyProperty(ref, "PrimaryUsage" as CFString)?
-                .takeRetainedValue() as? NSNumber)?.intValue ?? 0
-            return Service(ref: ref, name: name, key: Self.smcKey(location),
-                           usage: usageValue, eventType: eventType)
+            let key = Self.smcKey(location)
+            let repeats = (key == "IQ0B" || key == "VQ0l"
+                           || name == "Charger IQ0B" || name == "Charger VQ0l") ? 4 : 1
+            var values: [Double] = []
+            for _ in 0..<repeats {
+                guard let event = copyEvent(ref, eventType, 0, 0)?
+                    .takeRetainedValue() else { continue }
+                let value = getFloat(event, Int32(eventType << 16))
+                if value.isFinite, abs(value) < 1000 { values.append(value) }
+            }
+            guard !values.isEmpty else { continue }
+            readings.append(Reading(name: name, key: key, usage: usage,
+                                    value: values.reduce(0, +) / Double(values.count)))
         }
+        return readings
     }
 
     private static func smcKey(_ location: UInt32) -> String {
@@ -468,184 +488,88 @@ final class HIDPowerSensors {
         guard !values.isEmpty else { return nil }
         let sorted = values.sorted()
         let mid = sorted.count / 2
-        return sorted.count % 2 == 1
-            ? sorted[mid]
-            : (sorted[mid - 1] + sorted[mid]) / 2
+        return sorted.count % 2 == 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2
     }
 
-    /// 读全部传感器并填入 ChargingPowerInfo；无数据返回 false。
-    func fill(_ info: inout ChargingPowerInfo) -> Bool {
+    private static func average(_ values: [Double]) -> Double? {
+        guard !values.isEmpty else { return nil }
+        return values.reduce(0, +) / Double(values.count)
+    }
+
+    func read() -> ChargingPowerInfo? {
         lock.lock()
         defer { lock.unlock() }
-        guard let copyEvent, let getFloat else { return false }
-        rescanLocked()
-        guard !services.isEmpty else { return false }
-
-        // 同键重复服务（iOS 27 双份发布）只取第一个有限值。
-        // 注意不能按名称去重：gas gauge battery 有多个同名探头（TG0B/C/H/V），
-        // 按名称去重会把电芯探头全丢掉，只剩一个。
-        var byKey: [String: Double] = [:]
-        var byName: [String: Double] = [:]
-        var temps: [(name: String, key: String, value: Double)] = []
-        var seenTempIDs = Set<String>()
-        var count = 0
-        for service in services {
-            guard let event = copyEvent(service.ref, service.eventType, 0, 0)?
-                .takeRetainedValue() else { continue }
-            let value = getFloat(event, Int32(service.eventType << 16))
-            guard value.isFinite, abs(value) < 1000 else { continue }
-            count += 1
-            if !service.key.isEmpty, byKey[service.key] == nil { byKey[service.key] = value }
-            if byName[service.name] == nil { byName[service.name] = value }
-            if service.usage == 5, (-40.0...150.0).contains(value) {
-                let id = service.key.isEmpty ? service.name : service.key
-                if seenTempIDs.insert(id).inserted {
-                    temps.append((service.name, service.key, value))
-                }
-            }
-        }
-        guard count > 0 else { return false }
-
-        func pick(_ key: String, _ name: String) -> Double? { byKey[key] ?? byName[name] }
-        if info.batteryCurrent == nil { info.batteryCurrent = pick("IQ0B", "Charger IQ0B") }
-        if info.batteryVoltage == nil {
-            info.batteryVoltage = pick("VQ0l", "Charger VQ0l") ?? pick("VP0u", "PMU VP0u")
-        }
-        // 电池温度探头组：gas gauge battery 共 4 个探头，
-        // TG0C/TG0H/TG0V 三个贴电芯、读数接近，取中位数为电芯温度；
-        // TG0B 在电量计板上、充电时明显更热，作为电池温度（热点）单独显示。
-        let gaugeTemps = temps.filter {
-            let n = $0.name.lowercased()
-            return n.contains("gas gauge") || n.contains("battery")
-        }
-        let cellTemps = gaugeTemps.filter {
-            ["TG0C", "TG0H", "TG0V"].contains($0.key)
-                || ($0.name.lowercased().contains("cell")
-                    && !$0.name.lowercased().contains("cellular"))
-        }.map(\.value)
-        if let cell = Self.median(cellTemps) {
-            info.cellTemperatureC = cell
-        }
-        if let hotspot = gaugeTemps.first(where: { $0.key == "TG0B" })?.value {
-            info.temperatureC = hotspot
-        } else if info.temperatureC == nil {
-            info.temperatureC = Self.median(gaugeTemps.map(\.value))
-        }
-        // 没有电芯探头时不编造：电芯温度留空，界面隐藏该行
-        info.temperatureSensors = temps
-            .map { TempSensorReading(name: $0.name, key: $0.key, value: $0.value) }
-            .sorted { $0.value > $1.value }
-        return true
-    }
-}
-
-enum ChargingPowerReader {
-    private typealias MatchingFunc =
-        @convention(c) (UnsafePointer<CChar>) -> UnsafeMutableRawPointer?
-    private typealias GetServiceFunc =
-        @convention(c) (UInt32, UnsafeMutableRawPointer?) -> UInt32
-    private typealias CreatePropertiesFunc =
-        @convention(c) (UInt32, UnsafeMutablePointer<UnsafeMutableRawPointer?>,
-                        UnsafeRawPointer?, UInt32) -> Int32
-    private typealias ReleaseFunc =
-        @convention(c) (UInt32) -> Int32
-
-    static func read() -> ChargingPowerInfo? {
-        guard let handle = dlopen(
-            "/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_NOW) else {
+        let currents = readMatching(page: 0xff08, usage: 2, eventType: 25)
+        let voltages = readMatching(page: 0xff08, usage: 3, eventType: 25)
+        let temperatures = readMatching(page: 0xff00, usage: 5, eventType: 15)
+            .filter { (-40.0...150.0).contains($0.value) }
+        guard !currents.isEmpty || !voltages.isEmpty || !temperatures.isEmpty else {
             return nil
         }
-        defer { dlclose(handle) }
 
-        guard let matchingSym = dlsym(handle, "IOServiceMatching"),
-              let getServiceSym = dlsym(handle, "IOServiceGetMatchingService"),
-              let createPropsSym = dlsym(handle, "IORegistryEntryCreateCFProperties"),
-              let releaseSym = dlsym(handle, "IOObjectRelease") else {
-            return nil
-        }
-        let matching = unsafeBitCast(matchingSym, to: MatchingFunc.self)
-        let getService = unsafeBitCast(getServiceSym, to: GetServiceFunc.self)
-        let createProperties = unsafeBitCast(createPropsSym, to: CreatePropertiesFunc.self)
-        let release = unsafeBitCast(releaseSym, to: ReleaseFunc.self)
-
-        for serviceName in ["AppleSmartBattery", "IOPMPowerSource"] {
-            guard let dict = matching(serviceName) else { continue }
-            // matching 字典所有权被 getService 消费；master port 传 0（MACH_PORT_NULL）
-            let service = getService(0, dict)
-            guard service != 0 else { continue }
-            defer { _ = release(service) }
-
-            var rawProps: UnsafeMutableRawPointer?
-            let kr = createProperties(service, &rawProps, nil, 0)
-            guard kr == 0, let rawProps else { continue }
-            let props = Unmanaged<CFDictionary>.fromOpaque(rawProps)
-                .takeRetainedValue() as NSDictionary
-            if let info = parse(props) {
-                return info
-            }
-        }
-        return nil
-    }
-
-    private static func parse(_ props: NSDictionary) -> ChargingPowerInfo? {
         var info = ChargingPowerInfo()
-        var found = false
-        if let mv = (props["Voltage"] as? NSNumber)?.doubleValue {
-            info.batteryVoltage = mv / 1000.0
-            found = true
-        }
-        // InstantAmperage 是实时电流，优先；没有再用 Amperage
-        let currentMA = (props["InstantAmperage"] as? NSNumber)?.doubleValue
-            ?? (props["Amperage"] as? NSNumber)?.doubleValue
-        if let ma = currentMA {
-            info.batteryCurrent = ma / 1000.0
-            found = true
-        }
-        if let temp = parseTemperature(props) {
-            info.temperatureC = temp
-            found = true
-        }
-        return found ? info : nil
-    }
+        info.batteryCurrent = Self.average(currents.filter {
+            $0.key == "IQ0B" || $0.name == "Charger IQ0B"
+        }.map(\.value))
+        info.batteryVoltage = Self.average(voltages.filter {
+            $0.key == "VQ0l" || $0.name == "Charger VQ0l"
+        }.map(\.value)) ?? Self.average(voltages.filter {
+            $0.key == "VP0u" || $0.name == "PMU VP0u"
+        }.map(\.value))
 
-    /// Temperature 字段单位各机型不一，做启发式换算到摄氏度：
-    /// - 1000~6000：常见为 0.01°C（如 3012 → 30.12°C）
-    /// - 200~400：可能是 0.1K 或直接开尔文，减 273.15
-    /// - -20~80：直接是摄氏度
-    /// VirtualTemperature 同理兜底。换算结果明显离谱（<-20 或 >80）则丢弃。
-    private static func parseTemperature(_ props: NSDictionary) -> Double? {
-        let raw = (props["Temperature"] as? NSNumber)?.doubleValue
-            ?? (props["VirtualTemperature"] as? NSNumber)?.doubleValue
-        guard let raw else { return nil }
-        let celsius: Double
-        switch raw {
-        case 1000...6000:
-            celsius = raw / 100.0
-        case 200...400:
-            celsius = raw - 273.15
-        case -20...80:
-            celsius = raw
-        default:
-            return nil
+        // 同键/同名双份服务平均，原始清单每个探头只出现一次。
+        var grouped: [String: [Reading]] = [:]
+        for reading in temperatures {
+            let id = reading.key.isEmpty ? reading.name : reading.key
+            grouped[id, default: []].append(reading)
         }
-        guard celsius >= -20, celsius <= 80 else { return nil }
-        return celsius
+        let sensors = grouped.values.compactMap { group -> TempSensorReading? in
+            guard let first = group.first,
+                  let value = Self.average(group.map(\.value)) else { return nil }
+            return TempSensorReading(name: first.name, key: first.key, value: value)
+        }.sorted {
+            if $0.name == $1.name { return $0.key < $1.key }
+            return $0.name < $1.name
+        }
+        info.temperatureSensors = sensors
+
+        let gauge = sensors.filter {
+            ["TG0B", "TG0C", "TG0H", "TG0V"].contains($0.key)
+                || $0.name.lowercased().contains("gas gauge")
+        }
+        info.batteryTemperatureC = Self.median(gauge.map(\.value))
+        if let median = info.batteryTemperatureC,
+           let hotspot = gauge.first(where: { $0.key == "TG0B" })?.value,
+           hotspot > median + 1.5 {
+            info.batteryHotspotC = hotspot
+        }
+        info.chargerTemperatureC = sensors.first {
+            $0.key == "TQ0j" || $0.name == "Charger TQ0j"
+        }?.value
+        info.pmuDieMaxC = sensors.filter {
+            let name = $0.name.lowercased()
+            return !$0.isCalibrationConstant
+                && (name.contains("pmu tdie") || name.contains("tdie"))
+        }.map(\.value).max()
+        info.storageTemperatureC = sensors.first {
+            $0.name.lowercased().contains("nand")
+        }?.value
+        return info
     }
 }
-
-// MARK: - 电池/温度传感器监测管理器（供硬件页使用）
 
 final class ChargingPowerManager: ObservableObject {
     @Published var info: ChargingPowerInfo?
-    /// 是否已完成至少一次读取（区分「读取中」与「读不到」）
     @Published var attempted = false
 
     private var timer: Timer?
+    private let queue = DispatchQueue(label: "deviceinfo.power", qos: .utility)
+    private var sampling = false
 
     func start() {
         guard timer == nil else { return }
         sample()
-        timer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
+        timer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
             self?.sample()
         }
     }
@@ -655,63 +579,152 @@ final class ChargingPowerManager: ObservableObject {
         timer = nil
     }
 
+    func refreshOnce() { sample() }
+
     private func sample() {
-        // AppleSmartBattery 兜底 + HID 传感器主力填充
-        var current = ChargingPowerReader.read() ?? ChargingPowerInfo()
-        let hidOK = HIDPowerSensors.shared.fill(&current)
-        attempted = true
-        guard hidOK || current.batteryVoltage != nil else {
-            info = nil
-            return
+        guard !sampling else { return }
+        sampling = true
+        queue.async { [weak self] in
+            let current = HIDPowerSensors.shared.read()
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.sampling = false
+                self.attempted = true
+                if self.info != current { self.info = current }
+            }
         }
-        info = current
     }
 }
 
-// MARK: - 电池详情卡（只显示电压、电流、电池温度、电芯温度）
+// MARK: - 电池详情
 
 struct BatteryDetailSection: View {
     @ObservedObject var power: ChargingPowerManager
 
     var body: some View {
         let info = power.info
-        GlassSection(title: "电池详情", icon: "battery.100", tint: .green,
-                     footer: "电流充电为负、放电为正。电池温度为电量计热点探头，电芯温度为电芯探头中位数；读不到的项不显示。") {
-            if let v = info?.batteryVoltage {
+        GlassSection(title: "电池", icon: "battery.100", tint: .green,
+                     footer: "充电电流按约定显示为负数，并显示实时功率；这台机没有放电电流传感器，未充电不编造正数。") {
+            if let voltage = info?.batteryVoltage {
                 GlassRow(icon: "bolt.fill", title: "电压",
-                         value: String(format: "%.2f V", v), tint: .yellow)
+                         value: String(format: "%.2f V", voltage), tint: .yellow)
+                GlassDivider()
             }
-            if let a = info?.batteryCurrent {
-                if info?.batteryVoltage != nil { GlassDivider() }
-                // 原始值正=进电池（充电），按约定显示取反：充电负、放电正
-                let shown = abs(a) < 0.005 ? 0.0 : -a
-                GlassRow(icon: "arrow.left.arrow.right", title: "电流",
-                         value: String(format: "%+.2f A", shown),
-                         tint: shown < 0 ? .green : .orange)
-            }
-            if let t = info?.temperatureC {
-                if info?.batteryVoltage != nil || info?.batteryCurrent != nil {
-                    GlassDivider()
-                }
+            currentRow(info)
+            if let temp = info?.batteryTemperatureC {
+                GlassDivider()
                 GlassRow(icon: "thermometer.medium", title: "电池温度",
-                         value: String(format: "%.1f °C", t),
-                         tint: t >= 42 ? .red : (t >= 38 ? .orange : .green))
+                         value: String(format: "%.1f °C", temp),
+                         tint: temp >= 42 ? .red : (temp >= 38 ? .orange : .green))
             }
-            if let t = info?.cellTemperatureC {
-                if info?.batteryVoltage != nil || info?.batteryCurrent != nil
-                    || info?.temperatureC != nil {
-                    GlassDivider()
-                }
-                GlassRow(icon: "thermometer.low", title: "电芯温度",
-                         value: String(format: "%.1f °C", t),
-                         tint: t >= 42 ? .red : (t >= 38 ? .orange : .green))
+            if let hotspot = info?.batteryHotspotC {
+                GlassDivider()
+                GlassRow(icon: "thermometer.high", title: "电池热点",
+                         value: String(format: "%.1f °C", hotspot), tint: .orange)
             }
-            if info?.batteryVoltage == nil && info?.batteryCurrent == nil
-                && info?.temperatureC == nil && info?.cellTemperatureC == nil {
+            if let temp = info?.chargerTemperatureC {
+                GlassDivider()
+                GlassRow(icon: "bolt.batteryblock", title: "充电芯片温度",
+                         value: String(format: "%.1f °C", temp), tint: .purple)
+            }
+            if let temp = info?.pmuDieMaxC {
+                GlassDivider()
+                GlassRow(icon: "cpu", title: "电源管理 PMU die 最高温",
+                         value: String(format: "%.1f °C", temp), tint: .orange)
+                Text("PMU 探头组读数，不是 CPU/GPU 芯片温度；已排除 tcal 校准常数。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if info == nil {
+                GlassDivider()
                 GlassRow(icon: "battery.0", title: "状态",
                          value: power.attempted ? "读不到电池传感器" : "读取中…",
                          tint: .gray)
             }
         }
+        .onAppear { UIDevice.current.isBatteryMonitoringEnabled = true }
+    }
+
+    @ViewBuilder
+    private func currentRow(_ info: ChargingPowerInfo?) -> some View {
+        let state = UIDevice.current.batteryState
+        let plugged = state == .charging || state == .full
+        if !plugged {
+            GlassRow(icon: "powerplug", title: "电流", value: "未充电", tint: .gray)
+        } else if let current = info?.batteryCurrent, current > 0.005 {
+            GlassRow(icon: "arrow.left.arrow.right", title: "充电电流",
+                     value: String(format: "%.2f A", -abs(current)), tint: .green)
+            if let watts = info?.chargingPowerW {
+                GlassDivider()
+                GlassRow(icon: "bolt.fill", title: "实时充电功率",
+                         value: String(format: "%.1f W", watts), tint: .yellow)
+            }
+        } else if state == .full {
+            GlassRow(icon: "checkmark.circle", title: "电流",
+                     value: "已充满", tint: .green)
+        } else {
+            GlassRow(icon: "arrow.left.arrow.right", title: "充电电流",
+                     value: "读取中…", tint: .gray)
+        }
+    }
+}
+
+// MARK: - 温度传感器原始清单
+
+struct RawSensorListView: View {
+    @StateObject private var power = ChargingPowerManager()
+    @State private var copied = false
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(spacing: DS.cardSpacing) {
+                GlassSection(title: "全部温度探头", icon: "list.bullet.rectangle",
+                             tint: .orange,
+                             footer: "真机原始读数，用于核对 NAND、TQ0d 等探头是否存在。tcal 是校准常数，不是温度。") {
+                    if let sensors = power.info?.temperatureSensors, !sensors.isEmpty {
+                        ForEach(Array(sensors.enumerated()), id: \.element.id) { index, sensor in
+                            if index > 0 { GlassDivider() }
+                            GlassRow(icon: sensor.isCalibrationConstant
+                                     ? "exclamationmark.triangle" : "thermometer.medium",
+                                     title: sensor.key.isEmpty
+                                     ? sensor.name : "\(sensor.name) · \(sensor.key)",
+                                     value: sensor.isCalibrationConstant
+                                     ? String(format: "%.1f（校准常数）", sensor.value)
+                                     : String(format: "%.1f °C", sensor.value),
+                                     tint: sensor.isCalibrationConstant ? .gray : .orange)
+                        }
+                    } else {
+                        GlassRow(icon: "thermometer.medium", title: "状态",
+                                 value: power.attempted ? "读不到温度探头" : "读取中…",
+                                 tint: .gray)
+                    }
+                    Button { power.refreshOnce() } label: {
+                        Label("重新读取", systemImage: "arrow.clockwise")
+                            .frame(maxWidth: .infinity).padding(.vertical, 5)
+                    }
+                    .buttonStyle(.glass)
+                    Button {
+                        UIPasteboard.general.string = rawText
+                        copied = true
+                    } label: {
+                        Label(copied ? "已复制" : "复制原始清单",
+                              systemImage: copied ? "checkmark" : "doc.on.doc")
+                            .frame(maxWidth: .infinity).padding(.vertical, 5)
+                    }
+                    .buttonStyle(.glassProminent)
+                    .disabled(power.info?.temperatureSensors.isEmpty != false)
+                }
+            }
+            .padding(.horizontal, DS.pagePadding)
+            .padding(.vertical, 8)
+        }
+        .glassPageBackground()
+        .navigationTitle("传感器原始清单")
+        .onAppear { power.refreshOnce() }
+    }
+
+    private var rawText: String {
+        (power.info?.temperatureSensors ?? []).map {
+            "\($0.name)\t\($0.key)\t\(String(format: "%.2f", $0.value))"
+        }.joined(separator: "\n")
     }
 }

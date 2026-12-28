@@ -118,77 +118,109 @@ struct HardwareTestSection: View {
     @State private var showDeadPixel = false
     @State private var showTouchTest = false
     @StateObject private var speaker = SpeakerTester()
+    @StateObject private var microphone = MicrophoneTester()
+    @State private var torchOn = false
+    @State private var torchStatus = ""
 
     var body: some View {
-        GlassSection(title: "硬件测试", icon: "wrench.and.screwdriver", tint: .orange,
-                     footer: "扬声器测试请调高音量并摘下耳机；坏点检测点击切换颜色，下滑退出。") {
+        GlassSection(title: "真机检测", icon: "wrench.and.screwdriver", tint: .orange,
+                     footer: "扬声器/听筒测试请调高音量并摘下耳机；坏点检测点击切换颜色，下滑退出。") {
             HStack(spacing: 8) {
-                Button { speaker.play(pan: -1) } label: {
-                    Label("左声道", systemImage: "speaker.wave.2")
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 5)
-                }
-                .buttonStyle(.glass)
-                Button { speaker.play(pan: 1) } label: {
-                    Label("右声道", systemImage: "speaker.wave.2")
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 5)
-                }
-                .buttonStyle(.glass)
+                testButton("左声道", "speaker.wave.2") { speaker.play(pan: -1, earpiece: false) }
+                testButton("右声道", "speaker.wave.2") { speaker.play(pan: 1, earpiece: false) }
             }
             HStack(spacing: 8) {
-                Button {
+                testButton("听筒", "phone") { speaker.play(pan: 0, earpiece: true) }
+                testButton(microphone.running ? "测麦克风中…" : "麦克风", "mic") {
+                    microphone.start()
+                }
+            }
+            if !microphone.statusText.isEmpty {
+                GlassRow(icon: "mic", title: "麦克风自检",
+                         value: microphone.statusText, tint: .pink)
+            }
+            HStack(spacing: 8) {
+                testButton("震动", "iphone.radiowaves.left.and.right") {
                     UINotificationFeedbackGenerator().notificationOccurred(.success)
-                } label: {
-                    Label("震动测试", systemImage: "iphone.radiowaves.left.and.right")
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 5)
                 }
-                .buttonStyle(.glass)
-                Button { showDeadPixel = true } label: {
-                    Label("坏点检测", systemImage: "rectangle.inset.filled")
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 5)
+                testButton(torchOn ? "关闪光灯" : "闪光灯", "flashlight.on.fill") {
+                    toggleTorch()
                 }
-                .buttonStyle(.glass)
             }
-            Button { showTouchTest = true } label: {
-                Label("触摸测试", systemImage: "hand.draw")
-                    .font(.system(size: 16, weight: .semibold))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 6)
+            if !torchStatus.isEmpty {
+                GlassRow(icon: "flashlight.on.fill", title: "闪光灯",
+                         value: torchStatus, tint: .yellow)
             }
-            .buttonStyle(.glassProminent)
-            .tint(.blue)
+            HStack(spacing: 8) {
+                testButton("屏幕纯色/坏点", "rectangle.inset.filled") { showDeadPixel = true }
+                testButton("触控轨迹/多点", "hand.draw") { showTouchTest = true }
+            }
         }
-        .fullScreenCover(isPresented: $showDeadPixel) {
-            DeadPixelView()
+        .fullScreenCover(isPresented: $showDeadPixel) { DeadPixelView() }
+        .fullScreenCover(isPresented: $showTouchTest) { TouchTestView() }
+        .onDisappear {
+            if torchOn { toggleTorch() }
+            microphone.stop()
         }
-        .fullScreenCover(isPresented: $showTouchTest) {
-            TouchTestView()
+    }
+
+    private func testButton(_ title: String, _ icon: String,
+                            action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: icon)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 5)
+        }
+        .buttonStyle(.glass)
+    }
+
+    private func toggleTorch() {
+        guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
+                ?? AVCaptureDevice.default(for: .video), device.hasTorch else {
+            torchStatus = "此设备没有闪光灯"
+            return
+        }
+        do {
+            try device.lockForConfiguration()
+            if torchOn {
+                device.torchMode = .off
+                torchOn = false
+                torchStatus = "已关闭"
+            } else {
+                try device.setTorchModeOn(level: 0.6)
+                torchOn = true
+                torchStatus = "已开启"
+            }
+            device.unlockForConfiguration()
+        } catch {
+            torchStatus = "闪光灯不可用"
         }
     }
 }
 
-/// 左右声道发声：正弦音 + 声道平衡
+/// 扬声器左右声道与听筒发声：正弦音 + 声道平衡/输出路由
 final class SpeakerTester: ObservableObject {
     private let engine = AVAudioEngine()
     private let player = AVAudioPlayerNode()
     private var configured = false
 
-    func play(pan: Float) {
+    func play(pan: Float, earpiece: Bool) {
         do {
-            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
-            try AVAudioSession.sharedInstance().setActive(true)
+            let session = AVAudioSession.sharedInstance()
+            if earpiece {
+                try session.setCategory(.playAndRecord, mode: .default)
+            } else {
+                try session.setCategory(.playback, mode: .default)
+            }
+            try session.setActive(true)
+            try session.overrideOutputAudioPort(earpiece ? .none : .speaker)
         } catch { return }
         if !configured {
             engine.attach(player)
             engine.connect(player, to: engine.mainMixerNode, format: nil)
             configured = true
         }
-        if !engine.isRunning {
-            try? engine.start()
-        }
+        if !engine.isRunning { try? engine.start() }
         player.pan = pan
         let sampleRate = 44100.0
         guard let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate,
@@ -210,6 +242,73 @@ final class SpeakerTester: ObservableObject {
         player.stop()
         player.scheduleBuffer(buffer, at: nil, options: [])
         player.play()
+    }
+}
+
+/// 麦克风自检：录 3 秒电平，不保存录音内容供回放
+final class MicrophoneTester: ObservableObject {
+    @Published var running = false
+    @Published var statusText = ""
+    private var recorder: AVAudioRecorder?
+    private var timer: Timer?
+    private var peak: Float = -160
+    private var ticks = 0
+
+    func start() {
+        guard !running else { return }
+        AVAudioSession.sharedInstance().requestRecordPermission { [weak self] granted in
+            DispatchQueue.main.async {
+                if granted { self?.begin() }
+                else { self?.statusText = "麦克风权限被拒绝" }
+            }
+        }
+    }
+
+    func stop() {
+        timer?.invalidate(); timer = nil
+        recorder?.stop(); recorder = nil
+        running = false
+    }
+
+    private func begin() {
+        do {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.playAndRecord, mode: .measurement)
+            try session.setActive(true)
+            let url = FileManager.default.temporaryDirectory
+                .appendingPathComponent("mic-self-test.caf")
+            let recorder = try AVAudioRecorder(url: url, settings: [
+                AVFormatIDKey: Int(kAudioFormatAppleIMA4),
+                AVSampleRateKey: 44100.0,
+                AVNumberOfChannelsKey: 1,
+            ])
+            recorder.isMeteringEnabled = true
+            recorder.record()
+            self.recorder = recorder
+            running = true
+            peak = -160
+            ticks = 0
+            statusText = "请对着手机说话…"
+            timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+                self?.poll()
+            }
+        } catch {
+            statusText = "麦克风不可用"
+        }
+    }
+
+    private func poll() {
+        guard let recorder else { return }
+        recorder.updateMeters()
+        peak = max(peak, recorder.peakPower(forChannel: 0))
+        ticks += 1
+        if ticks >= 12 {
+            let result = peak
+            stop()
+            statusText = result > -50
+                ? String(format: "正常，峰值 %.0f dBFS", result)
+                : "没收到声音，检查麦克风"
+        }
     }
 }
 

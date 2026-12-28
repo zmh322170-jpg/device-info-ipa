@@ -252,14 +252,12 @@ struct SpeedTestSection: View {
     }
 }
 
-// MARK: - DNS 查询与端口检测
+// MARK: - DNS 查询
 
-final class DNSPortTool: ObservableObject {
+final class DNSTool: ObservableObject {
     @Published var dnsResults: [String] = []
     @Published var dnsStatus = ""
     @Published var dnsLoading = false
-    @Published var portStatus = ""
-    @Published var portLoading = false
 
     func lookupDNS(_ host: String) {
         let trimmed = host.trimmingCharacters(in: .whitespaces)
@@ -268,7 +266,7 @@ final class DNSPortTool: ObservableObject {
         dnsStatus = "查询中…"
         dnsResults = []
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let results = Self.resolve(trimmed)
+            let results = Array(Self.resolve(trimmed).prefix(8))
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.dnsLoading = false
@@ -303,69 +301,19 @@ final class DNSPortTool: ObservableObject {
         }
         return results
     }
-
-    func checkPort(host: String, portText: String) {
-        let trimmed = host.trimmingCharacters(in: .whitespaces)
-        guard !trimmed.isEmpty, let portValue = UInt16(portText),
-              let port = NWEndpoint.Port(rawValue: portValue), !portLoading else {
-            portStatus = "请输入主机和有效端口（1-65535）"
-            return
-        }
-        portLoading = true
-        portStatus = "检测中…"
-        let connection = NWConnection(host: NWEndpoint.Host(trimmed),
-                                      port: port, using: .tcp)
-        let queue = DispatchQueue(label: "deviceinfo.portcheck")
-        let start = Date()
-        var done = false
-        let finish: (String) -> Void = { [weak self] text in
-            DispatchQueue.main.async {
-                guard !done else { return }
-                done = true
-                connection.cancel()
-                self?.portLoading = false
-                self?.portStatus = text
-            }
-        }
-        connection.stateUpdateHandler = { state in
-            switch state {
-            case .ready:
-                let ms = Date().timeIntervalSince(start) * 1000
-                finish(String(format: "%@:%d 开放（%.0f ms）", trimmed, portValue, ms))
-            case .failed(let error):
-                if case .posix(let code) = error, code == .ECONNREFUSED {
-                    finish("\(trimmed):\(portValue) 关闭（连接被拒绝）")
-                } else {
-                    finish("\(trimmed):\(portValue) 检测失败")
-                }
-            case .waiting(let error):
-                if case .posix(let code) = error, code == .ECONNREFUSED {
-                    finish("\(trimmed):\(portValue) 关闭（连接被拒绝）")
-                }
-            default:
-                break
-            }
-        }
-        connection.start(queue: queue)
-        queue.asyncAfter(deadline: .now() + 5) {
-            finish("\(trimmed):\(portValue) 超时（可能被防火墙拦截）")
-        }
-    }
 }
 
-struct DNSPortSection: View {
-    @StateObject private var tool = DNSPortTool()
+struct DNSSection: View {
+    @StateObject private var tool = DNSTool()
     @State private var dnsHost = ""
-    @State private var portHost = ""
-    @State private var portText = "443"
 
     var body: some View {
-        GlassSection(title: "DNS 与端口", icon: "magnifyingglass", tint: .purple) {
-            ForEach(NetworkDetail.dnsServers(), id: \.self) { server in
+        GlassSection(title: "DNS", icon: "magnifyingglass", tint: .purple) {
+            if let server = NetworkDetail.dnsServers().first {
                 GlassRow(icon: "server.rack", title: "当前 DNS 服务器",
                          value: server, tint: .purple)
+                GlassDivider()
             }
-            if !NetworkDetail.dnsServers().isEmpty { GlassDivider() }
             HStack(spacing: 8) {
                 TextField("域名，如 www.baidu.com", text: $dnsHost)
                     .padding(.horizontal, 11).padding(.vertical, 9)
@@ -383,72 +331,184 @@ struct DNSPortSection: View {
             ForEach(tool.dnsResults, id: \.self) { ip in
                 GlassRow(icon: "network", title: "解析地址", value: ip, tint: .indigo)
             }
-            GlassDivider()
-            HStack(spacing: 8) {
-                TextField("IP 或域名", text: $portHost)
-                    .padding(.horizontal, 11).padding(.vertical, 9)
-                    .background(DS.tileFill, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-                TextField("端口", text: $portText)
-                    .padding(.horizontal, 11).padding(.vertical, 9)
-                    .background(DS.tileFill, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-                    .keyboardType(.numberPad)
-                    .frame(width: 76)
-                Button("检测") { tool.checkPort(host: portHost, portText: portText) }
-                    .buttonStyle(.glass)
-                    .disabled(tool.portLoading)
-            }
-            if !tool.portStatus.isEmpty {
-                GlassRow(icon: "door.left.hand.open", title: "端口", value: tool.portStatus, tint: .orange)
-            }
         }
     }
 }
 
-// MARK: - 流量统计（本次开机）
+// MARK: - 流量统计（今日记录 + 本次开机累计）
 
 enum TrafficStats {
-    struct InterfaceTraffic {
+    struct InterfaceTraffic: Equatable {
         var received: UInt64 = 0
         var sent: UInt64 = 0
+        static func + (lhs: InterfaceTraffic, rhs: InterfaceTraffic) -> InterfaceTraffic {
+            InterfaceTraffic(received: lhs.received + rhs.received,
+                             sent: lhs.sent + rhs.sent)
+        }
     }
 
-    static func traffic(interface name: String) -> InterfaceTraffic? {
+    struct Snapshot: Equatable {
+        var wifi: InterfaceTraffic?
+        var cellular: InterfaceTraffic?
+        var total: InterfaceTraffic? {
+            switch (wifi, cellular) {
+            case let (w?, c?): return w + c
+            case let (w?, nil): return w
+            case let (nil, c?): return c
+            case (nil, nil): return nil
+            }
+        }
+    }
+
+    /// 一次扫描全部接口，避免每个接口重复 getifaddrs。
+    static func snapshot() -> Snapshot {
         var ifaddr: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return nil }
+        guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return Snapshot() }
         defer { freeifaddrs(ifaddr) }
+        var wifi: InterfaceTraffic?
+        var cellular: InterfaceTraffic?
         var pointer: UnsafeMutablePointer<ifaddrs>? = first
         while let current = pointer {
             let interface = current.pointee
-            if String(cString: interface.ifa_name) == name,
-               let addr = interface.ifa_addr,
-               addr.pointee.sa_family == UInt8(AF_LINK),
-               let data = interface.ifa_data {
-                let ifData = data.assumingMemoryBound(to: if_data.self).pointee
-                return InterfaceTraffic(received: UInt64(ifData.ifi_ibytes),
-                                        sent: UInt64(ifData.ifi_obytes))
+            defer { pointer = interface.ifa_next }
+            guard let addr = interface.ifa_addr,
+                  addr.pointee.sa_family == UInt8(AF_LINK),
+                  let data = interface.ifa_data else { continue }
+            let name = String(cString: interface.ifa_name)
+            let ifData = data.assumingMemoryBound(to: if_data.self).pointee
+            let traffic = InterfaceTraffic(received: UInt64(ifData.ifi_ibytes),
+                                           sent: UInt64(ifData.ifi_obytes))
+            if name == "en0" {
+                wifi = traffic
+            } else if name.hasPrefix("pdp_ip") {
+                cellular = (cellular ?? InterfaceTraffic()) + traffic
             }
-            pointer = interface.ifa_next
         }
-        return nil
+        return Snapshot(wifi: wifi, cellular: cellular)
     }
 
     static func format(_ bytes: UInt64) -> String {
         let formatter = ByteCountFormatter()
         formatter.allowedUnits = [.useGB, .useMB, .useKB]
         formatter.countStyle = .file
-        return formatter.string(fromByteCount: Int64(bytes))
+        return formatter.string(fromByteCount: Int64(min(bytes, UInt64(Int64.max))))
     }
 }
 
-/// 实时上下行速度：每秒采样接口累计字节做差分（真读数，不估算）
+/// 今日流量：接口计数器只有开机累计，靠本 App 保存每日基线差分。
+/// 首次打开当天只能从打开时起算，界面如实标注「今日记录」。
+enum TrafficTodayStore {
+    private static let lock = NSLock()
+    private static var lastPersist = Date.distantPast
+
+    struct Today: Equatable {
+        var wifi = TrafficStats.InterfaceTraffic()
+        var cellular = TrafficStats.InterfaceTraffic()
+    }
+
+    static func update(with snapshot: TrafficStats.Snapshot) -> Today {
+        lock.lock()
+        defer { lock.unlock() }
+        let defaults = UserDefaults.standard
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd"
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        let today = formatter.string(from: Date())
+        let savedDay = defaults.string(forKey: "traffic.day")
+        var state = load(defaults)
+        if savedDay != today {
+            // 新的一天：以上次见到的计数为基线（没有则以当前为基线）
+            state.baselineWifi = state.lastWifi ?? snapshot.wifi
+            state.baselineCell = state.lastCell ?? snapshot.cellular
+            state.accumWifi = .init()
+            state.accumCell = .init()
+            defaults.set(today, forKey: "traffic.day")
+        }
+        let wifi = todayValue(current: snapshot.wifi,
+                              baseline: &state.baselineWifi,
+                              last: &state.lastWifi,
+                              accumulated: &state.accumWifi)
+        let cell = todayValue(current: snapshot.cellular,
+                              baseline: &state.baselineCell,
+                              last: &state.lastCell,
+                              accumulated: &state.accumCell)
+        if Date().timeIntervalSince(lastPersist) >= 15 {
+            lastPersist = Date()
+            save(state, defaults)
+        }
+        return Today(wifi: wifi, cellular: cell)
+    }
+
+    private struct State {
+        var baselineWifi: TrafficStats.InterfaceTraffic?
+        var baselineCell: TrafficStats.InterfaceTraffic?
+        var lastWifi: TrafficStats.InterfaceTraffic?
+        var lastCell: TrafficStats.InterfaceTraffic?
+        var accumWifi = TrafficStats.InterfaceTraffic()
+        var accumCell = TrafficStats.InterfaceTraffic()
+    }
+
+    private static func todayValue(
+        current: TrafficStats.InterfaceTraffic?,
+        baseline: inout TrafficStats.InterfaceTraffic?,
+        last: inout TrafficStats.InterfaceTraffic?,
+        accumulated: inout TrafficStats.InterfaceTraffic
+    ) -> TrafficStats.InterfaceTraffic {
+        guard let current else { return accumulated }
+        if baseline == nil { baseline = current }
+        if let last, current.received < last.received || current.sent < last.sent {
+            // 重启后计数器清零：把重启后已用流量并入今日累计
+            accumulated = accumulated + current
+            baseline = current
+        }
+        last = current
+        let base = baseline ?? current
+        return TrafficStats.InterfaceTraffic(
+            received: accumulated.received + (current.received >= base.received
+                                              ? current.received - base.received : 0),
+            sent: accumulated.sent + (current.sent >= base.sent
+                                      ? current.sent - base.sent : 0))
+    }
+
+    private static func load(_ defaults: UserDefaults) -> State {
+        func traffic(_ prefix: String) -> TrafficStats.InterfaceTraffic? {
+            guard defaults.object(forKey: prefix + ".rx") != nil else { return nil }
+            return .init(received: UInt64(defaults.integer(forKey: prefix + ".rx")),
+                         sent: UInt64(defaults.integer(forKey: prefix + ".tx")))
+        }
+        return State(baselineWifi: traffic("traffic.baseWifi"),
+                     baselineCell: traffic("traffic.baseCell"),
+                     lastWifi: traffic("traffic.lastWifi"),
+                     lastCell: traffic("traffic.lastCell"),
+                     accumWifi: traffic("traffic.accumWifi") ?? .init(),
+                     accumCell: traffic("traffic.accumCell") ?? .init())
+    }
+
+    private static func save(_ state: State, _ defaults: UserDefaults) {
+        func store(_ traffic: TrafficStats.InterfaceTraffic?, _ prefix: String) {
+            guard let traffic else { return }
+            defaults.set(Int64(min(traffic.received, UInt64(Int64.max))),
+                         forKey: prefix + ".rx")
+            defaults.set(Int64(min(traffic.sent, UInt64(Int64.max))),
+                         forKey: prefix + ".tx")
+        }
+        store(state.baselineWifi, "traffic.baseWifi")
+        store(state.baselineCell, "traffic.baseCell")
+        store(state.lastWifi, "traffic.lastWifi")
+        store(state.lastCell, "traffic.lastCell")
+        store(state.accumWifi, "traffic.accumWifi")
+        store(state.accumCell, "traffic.accumCell")
+    }
+}
+
 final class RealtimeTrafficManager: ObservableObject {
     @Published var downloadText: String?
     @Published var uploadText: String?
+    @Published var snapshot = TrafficStats.Snapshot()
+    @Published var today = TrafficTodayStore.Today()
 
     private var timer: Timer?
-    private var previous: (received: UInt64, sent: UInt64, date: Date)?
+    private var previous: (traffic: TrafficStats.InterfaceTraffic, date: Date)?
 
     func start() {
         guard timer == nil else { return }
@@ -464,35 +524,29 @@ final class RealtimeTrafficManager: ObservableObject {
         previous = nil
     }
 
-    private func totals() -> (received: UInt64, sent: UInt64)? {
-        var received: UInt64 = 0
-        var sent: UInt64 = 0
-        var found = false
-        for name in ["en0", "pdp_ip0", "pdp_ip1", "pdp_ip2", "pdp_ip3"] {
-            if let traffic = TrafficStats.traffic(interface: name) {
-                received += traffic.received
-                sent += traffic.sent
-                found = true
-            }
-        }
-        return found ? (received, sent) : nil
-    }
+    func refreshOnce() { sample() }
 
     private func sample() {
-        guard let now = totals() else { return }
+        let current = TrafficStats.snapshot()
+        if snapshot != current { snapshot = current }
+        let todayValue = TrafficTodayStore.update(with: current)
+        if today != todayValue { today = todayValue }
+        guard let total = current.total else { return }
         let date = Date()
         if let previous {
             let seconds = date.timeIntervalSince(previous.date)
             if seconds > 0.2 {
-                let down = now.received >= previous.received
-                    ? Double(now.received - previous.received) / seconds : 0
-                let up = now.sent >= previous.sent
-                    ? Double(now.sent - previous.sent) / seconds : 0
-                downloadText = Self.speedText(down)
-                uploadText = Self.speedText(up)
+                let down = total.received >= previous.traffic.received
+                    ? Double(total.received - previous.traffic.received) / seconds : 0
+                let up = total.sent >= previous.traffic.sent
+                    ? Double(total.sent - previous.traffic.sent) / seconds : 0
+                let downText = Self.speedText(down)
+                let upText = Self.speedText(up)
+                if downloadText != downText { downloadText = downText }
+                if uploadText != upText { uploadText = upText }
             }
         }
-        previous = (now.received, now.sent, date)
+        previous = (total, date)
     }
 
     private static func speedText(_ bytesPerSecond: Double) -> String {
@@ -508,60 +562,50 @@ final class RealtimeTrafficManager: ObservableObject {
 
 struct TrafficSection: View {
     @StateObject private var realtime = RealtimeTrafficManager()
-    @State private var refreshID = UUID()
 
     var body: some View {
         GlassSection(title: "流量统计", icon: "arrow.up.arrow.down", tint: .indigo,
-                     footer: "实时速度每秒采样接口字节差分；累计为本次开机以来流量，重启清零。") {
+                     footer: "今日记录从本 App 当天首次打开起算（接口只有开机累计计数，重启会并入今日）；开机累计为本次开机以来流量。") {
             HStack(spacing: 10) {
                 MetricTile(icon: "arrow.down.circle", label: "实时下载",
                            value: realtime.downloadText ?? "采样中…", tint: .green)
                 MetricTile(icon: "arrow.up.circle", label: "实时上传",
                            value: realtime.uploadText ?? "采样中…", tint: .orange)
             }
-            let wifi = TrafficStats.traffic(interface: "en0")
-            let cell = Self.cellularTraffic()
-            if let wifi {
-                HStack(spacing: 10) {
-                    MetricTile(icon: "arrow.down.circle", label: "WiFi 累计下载",
-                               value: TrafficStats.format(wifi.received), tint: .teal)
-                    MetricTile(icon: "arrow.up.circle", label: "WiFi 累计上传",
-                               value: TrafficStats.format(wifi.sent), tint: .blue)
-                }
+            HStack(spacing: 10) {
+                MetricTile(icon: "wifi", label: "Wi-Fi 今日下载",
+                           value: TrafficStats.format(realtime.today.wifi.received), tint: .teal)
+                MetricTile(icon: "wifi", label: "Wi-Fi 今日上传",
+                           value: TrafficStats.format(realtime.today.wifi.sent), tint: .blue)
             }
-            if let cell {
-                HStack(spacing: 10) {
-                    MetricTile(icon: "arrow.down.circle", label: "蜂窝累计下载",
-                               value: TrafficStats.format(cell.received), tint: .indigo)
-                    MetricTile(icon: "arrow.up.circle", label: "蜂窝累计上传",
-                               value: TrafficStats.format(cell.sent), tint: .purple)
-                }
+            HStack(spacing: 10) {
+                MetricTile(icon: "antenna.radiowaves.left.and.right", label: "蜂窝今日下载",
+                           value: TrafficStats.format(realtime.today.cellular.received), tint: .indigo)
+                MetricTile(icon: "antenna.radiowaves.left.and.right", label: "蜂窝今日上传",
+                           value: TrafficStats.format(realtime.today.cellular.sent), tint: .purple)
             }
-            if wifi == nil && cell == nil {
+            if let wifi = realtime.snapshot.wifi {
+                GlassRow(icon: "wifi", title: "Wi-Fi 开机累计",
+                         value: "↓ \(TrafficStats.format(wifi.received)) · ↑ \(TrafficStats.format(wifi.sent))",
+                         tint: .teal)
+            }
+            if let cell = realtime.snapshot.cellular {
+                GlassRow(icon: "antenna.radiowaves.left.and.right", title: "蜂窝开机累计",
+                         value: "↓ \(TrafficStats.format(cell.received)) · ↑ \(TrafficStats.format(cell.sent))",
+                         tint: .indigo)
+            }
+            if realtime.snapshot.wifi == nil && realtime.snapshot.cellular == nil {
                 GlassRow(icon: "arrow.up.arrow.down", title: "状态", value: "读不到流量数据", tint: .gray)
             }
-            Button { refreshID = UUID() } label: {
-                Label("刷新累计流量", systemImage: "arrow.clockwise")
+            Button { realtime.refreshOnce() } label: {
+                Label("刷新流量", systemImage: "arrow.clockwise")
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 5)
             }
             .buttonStyle(.glass)
             .padding(.top, 4)
         }
-        .id(refreshID)
         .onAppear { realtime.start() }
         .onDisappear { realtime.stop() }
-    }
-
-    private static func cellularTraffic() -> TrafficStats.InterfaceTraffic? {
-        var total: TrafficStats.InterfaceTraffic?
-        for name in ["pdp_ip0", "pdp_ip1", "pdp_ip2", "pdp_ip3"] {
-            if let traffic = TrafficStats.traffic(interface: name) {
-                if total == nil { total = TrafficStats.InterfaceTraffic() }
-                total?.received += traffic.received
-                total?.sent += traffic.sent
-            }
-        }
-        return total
     }
 }

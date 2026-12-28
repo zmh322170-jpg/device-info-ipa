@@ -15,7 +15,7 @@ final class CompassManager: NSObject, ObservableObject, CLLocationManagerDelegat
     override init() {
         super.init()
         manager.delegate = self
-        manager.headingFilter = 1
+        manager.headingFilter = 2
     }
 
     func start() {
@@ -191,7 +191,7 @@ final class NoiseManager: ObservableObject {
             self.recorder = recorder
             running = true
             statusText = "测量中"
-            timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+            timer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
                 self?.poll()
             }
             poll()
@@ -381,5 +381,99 @@ struct PressureTrendChart: View {
                 .stroke(Color.cyan, style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
             }
         }
+    }
+}
+
+
+// MARK: - 气泡水平仪（工具页检测组）
+
+final class LevelManager: ObservableObject {
+    @Published var gravity: (x: Double, y: Double) = (0, 0)
+    @Published var roll: Double?
+    @Published var pitch: Double?
+    @Published var available = true
+
+    private let motion = CMMotionManager()
+    private var running = false
+    private var lastPublish = Date.distantPast
+
+    func start() {
+        guard !running else { return }
+        running = true
+        available = motion.isDeviceMotionAvailable
+        guard available else { return }
+        motion.deviceMotionUpdateInterval = 0.1
+        motion.startDeviceMotionUpdates(using: .xArbitraryZVertical, to: .main) { [weak self] data, _ in
+            guard let self, let data else { return }
+            let now = Date()
+            guard now.timeIntervalSince(self.lastPublish) >= 0.1 else { return }
+            self.lastPublish = now
+            let gx = (data.gravity.x * 200).rounded() / 200
+            let gy = (data.gravity.y * 200).rounded() / 200
+            if abs(self.gravity.x - gx) >= 0.005 || abs(self.gravity.y - gy) >= 0.005 {
+                self.gravity = (gx, gy)
+            }
+            let toDeg = 180.0 / Double.pi
+            let roll = (data.attitude.roll * toDeg * 2).rounded() / 2
+            let pitch = (data.attitude.pitch * toDeg * 2).rounded() / 2
+            if self.roll != roll { self.roll = roll }
+            if self.pitch != pitch { self.pitch = pitch }
+        }
+    }
+
+    func stop() {
+        guard running else { return }
+        running = false
+        motion.stopDeviceMotionUpdates()
+    }
+}
+
+struct LevelSection: View {
+    @StateObject private var level = LevelManager()
+
+    var body: some View {
+        GlassSection(title: "水平仪", icon: "level", tint: .teal,
+                     footer: "把手机平放，气泡居中即水平。") {
+            if level.available {
+                HStack { Spacer(); bubble; Spacer() }
+                    .padding(.vertical, 6)
+                HStack(spacing: 10) {
+                    AxisTile(axis: "左右倾斜", value: angleText(level.roll), tint: .teal)
+                    AxisTile(axis: "前后倾斜", value: angleText(level.pitch), tint: .cyan)
+                }
+            } else {
+                GlassRow(icon: "level", title: "状态", value: "此设备不支持", tint: .gray)
+            }
+        }
+        .onAppear { level.start() }
+        .onDisappear { level.stop() }
+    }
+
+    private var bubble: some View {
+        let diameter: CGFloat = 190
+        let bubbleSize: CGFloat = 38
+        let maxOffset: CGFloat = (diameter - bubbleSize) / 2 - 6
+        let dx = CGFloat(min(max(-level.gravity.x, -1), 1)) * maxOffset
+        let dy = CGFloat(min(max(level.gravity.y, -1), 1)) * maxOffset
+        let centered = abs(level.gravity.x) < 0.02 && abs(level.gravity.y) < 0.02
+        return ZStack {
+            Circle().fill(DS.tileFill)
+            Circle().stroke(Color.primary.opacity(0.15), lineWidth: 1)
+                .frame(width: diameter * 0.55, height: diameter * 0.55)
+            Rectangle().fill(Color.primary.opacity(0.12)).frame(width: diameter, height: 1)
+            Rectangle().fill(Color.primary.opacity(0.12)).frame(width: 1, height: diameter)
+            Circle().stroke(centered ? Color.green : Color.primary.opacity(0.35), lineWidth: 2)
+                .frame(width: bubbleSize + 8, height: bubbleSize + 8)
+            Circle().fill(centered ? Color.green : Color.blue)
+                .frame(width: bubbleSize, height: bubbleSize)
+                .offset(x: dx, y: dy)
+        }
+        .frame(width: diameter, height: diameter)
+        .background(Color(uiColor: .systemGroupedBackground), in: Circle())
+        .overlay(Circle().strokeBorder(Color(uiColor: .separator).opacity(0.5), lineWidth: 0.5))
+    }
+
+    private func angleText(_ value: Double?) -> String {
+        value.map { String(format: "%.1f°", $0) } ?? "读取中…"
     }
 }
