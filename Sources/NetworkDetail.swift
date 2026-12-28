@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import CoreTelephony
 import NetworkExtension
 import Darwin
@@ -217,6 +218,16 @@ struct NetworkDetailSection: View {
                     GlassRow(icon: "server.rack", title: "DNS 服务器", value: server)
                 }
             }
+            Button {
+                if let url = URL(string: "tel:*3001%2312345%23*") {
+                    UIApplication.shared.open(url)
+                }
+            } label: {
+                Label("打开 Field Test 看频段信号", systemImage: "antenna.radiowaves.left.and.right")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.glassProminent).tint(.orange)
+            .padding(.top, 4)
             Button { refreshID = UUID() } label: {
                 Label("刷新网络详情", systemImage: "arrow.clockwise")
                     .frame(maxWidth: .infinity)
