@@ -29,16 +29,14 @@ extension Color {
                     alpha: 1)
         })
     }
-    static let mwCanvas = Color.mw(0xEEF1F6, 0x06070A)
-    static let mwCanvasTop = Color.mw(0xF7F9FC, 0x0C1018)
-    static let mwCard = Color.mw(0xFFFFFF, 0x14171F)
-    static let mwCardStroke = Color.mw(0x0A0A0A, 0xFFFFFF).opacity(0.08)
-    static let mwAccent = Color.mw(0x0086B3, 0x35DFFF)
-    static let mwBattery = Color.mw(0x0E9B57, 0x3FE08C)
-    static let mwLoss = Color.mw(0xB86A00, 0xFFB443)
-    static let mwDanger = Color.mw(0xC5342B, 0xFF6058)
-    static let mwWireless = Color.mw(0x6B4EE6, 0xB49BFF)
-    static let mwMuted = Color.mw(0x60687A, 0x8C93A6)
+    static let mwCard = Color(uiColor: .secondarySystemGroupedBackground)
+    static let mwCardStroke = Color(uiColor: .separator).opacity(0.45)
+    static let mwAccent = Color.blue
+    static let mwBattery = Color.green
+    static let mwLoss = Color.orange
+    static let mwDanger = Color.red
+    static let mwWireless = Color.purple
+    static let mwMuted = Color.secondary
 
     static func mwTemperature(_ celsius: Double) -> Color {
         switch celsius {
@@ -52,10 +50,10 @@ extension Color {
 }
 
 enum MWTheme {
-    static let cardRadius: CGFloat = 18
+    static let cardRadius: CGFloat = 20
     static let cardPadding: CGFloat = 16
     static func gradient(_ color: Color) -> LinearGradient {
-        LinearGradient(colors: [color.opacity(0.55), color],
+        LinearGradient(colors: [color.opacity(0.82), color],
                        startPoint: .topLeading, endPoint: .bottomTrailing)
     }
 }
@@ -97,13 +95,14 @@ struct MWPanel<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if title != nil || trailing != nil {
-                HStack(spacing: 6) {
+                HStack(spacing: 9) {
                     if let systemImage {
-                        Image(systemName: systemImage)
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(Color.mwMuted)
+                        IconTile(icon: systemImage, tint: .blue, size: 28)
                     }
-                    if let title { Text(title).mwCaption() }
+                    if let title {
+                        Text(title)
+                            .font(.system(size: 17, weight: .semibold))
+                    }
                     Spacer(minLength: 8)
                     if let trailing {
                         trailing.mwMono(size: 11).foregroundStyle(Color.mwMuted)
@@ -133,7 +132,9 @@ struct MWMetric: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(caption).mwCaption()
+            Text(caption)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(Color.mwMuted)
             HStack(alignment: .firstTextBaseline, spacing: 3) {
                 Text(value)
                     .mwReadout(size: isPlaceholder ? size * 0.7 : size)
@@ -272,7 +273,6 @@ struct MWPowerRing: View {
                 .trim(from: 0, to: sweep * fraction)
                 .stroke(MWTheme.gradient(color),
                         style: StrokeStyle(lineWidth: width, lineCap: .round))
-                .shadow(color: color.opacity(fraction > 0.01 ? 0.55 : 0), radius: 10)
         }
         .rotationEffect(.degrees(startAngle))
         .padding(width / 2 + inset)
@@ -451,7 +451,7 @@ struct ChargingDashboardView: View {
 
     var body: some View {
         ScrollView {
-            LazyVStack(spacing: 14) {
+            LazyVStack(spacing: DS.cardSpacing) {
                 switch tab {
                 case .dashboard:
                     heroPanel
@@ -483,17 +483,7 @@ struct ChargingDashboardView: View {
             .padding(.bottom, 24)
         }
         .safeAreaInset(edge: .bottom) { innerTabBar }
-        .background {
-            ZStack {
-                LinearGradient(colors: [.mwCanvasTop, .mwCanvas],
-                               startPoint: .top, endPoint: .bottom)
-                RadialGradient(colors: [glowColor.opacity(0.22), .clear],
-                               center: .init(x: 0.5, y: 0.18),
-                               startRadius: 0, endRadius: 420)
-                    .blendMode(.plusLighter)
-            }
-            .ignoresSafeArea()
-        }
+        .glassPageBackground()
         .navigationTitle(tab.rawValue)
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
@@ -544,9 +534,7 @@ struct ChargingDashboardView: View {
             }
         }
         .padding(5)
-        .background(Capsule().fill(Color.mwCard))
-        .overlay(Capsule().strokeBorder(Color.mwCardStroke, lineWidth: 1))
-        .shadow(color: .black.opacity(0.10), radius: 12, y: 4)
+        .glassEffect(.regular.interactive(), in: .capsule)
         .padding(.horizontal, 28)
         .padding(.bottom, 6)
     }
@@ -613,19 +601,25 @@ struct ChargingDashboardView: View {
                              tint: percent <= 20 ? .mwDanger : .mwBattery)
                 }
                 HStack(alignment: .top, spacing: 10) {
-                    MWMetric(caption: "电池电压",
-                             value: info?.batteryVoltage.map { String(format: "%.2f", $0) } ?? "—",
-                             unit: "V", size: 20)
-                    MWMetric(caption: "电池电流",
-                             value: info?.batteryCurrent.map { String(format: "%.2f", $0) } ?? "—",
-                             unit: "A",
-                             tint: (info?.batteryCurrent ?? 0) > 0 ? .mwBattery : .primary,
-                             size: 20)
-                    MWMetric(caption: "电池温度",
-                             value: info?.temperatureC.map { String(format: "%.1f", $0) } ?? "—",
-                             unit: "°C",
-                             tint: info?.temperatureC.map { Color.mwTemperature($0) } ?? .primary,
-                             size: 20)
+                    if let v = info?.batteryVoltage {
+                        MWMetric(caption: "电池电压",
+                                 value: String(format: "%.2f", v),
+                                 unit: "V", size: 20)
+                    }
+                    if let a = info?.batteryCurrent {
+                        MWMetric(caption: "电池电流",
+                                 value: String(format: "%.2f", a),
+                                 unit: "A",
+                                 tint: a > 0 ? .mwBattery : .primary,
+                                 size: 20)
+                    }
+                    if let t = info?.temperatureC {
+                        MWMetric(caption: "电池温度",
+                                 value: String(format: "%.1f", t),
+                                 unit: "°C",
+                                 tint: Color.mwTemperature(t),
+                                 size: 20)
+                    }
                 }
             }
         }

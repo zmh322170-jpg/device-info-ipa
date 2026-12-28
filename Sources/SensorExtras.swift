@@ -78,24 +78,28 @@ struct CompassSection: View {
     @StateObject private var compass = CompassManager()
 
     var body: some View {
-        GlassSection(title: "指南针", icon: "safari",
+        GlassSection(title: "指南针", icon: "safari", tint: .red,
                      footer: "点击开始后才会请求定位权限。远离磁铁和电器读数更准。") {
             if let heading = compass.heading {
                 HStack { Spacer(); dial(heading); Spacer() }
                     .padding(.vertical, 6)
-                GlassRow(icon: "safari", title: "方向",
-                         value: String(format: "%.0f° %@", heading, directionText(heading)))
+                HStack {
+                    Spacer()
+                    StatusPill(text: String(format: "%.0f° %@", heading, directionText(heading)),
+                               icon: "safari", tint: .red)
+                    Spacer()
+                }
             } else {
                 GlassRow(icon: "safari", title: "状态", value: compass.statusText)
             }
             if compass.running {
                 Button(role: .destructive) { compass.stop() } label: {
-                    Label("停止指南针", systemImage: "stop.circle").frame(maxWidth: .infinity)
+                    Label("停止指南针", systemImage: "stop.circle").frame(maxWidth: .infinity).padding(.vertical, 5)
                 }
                 .buttonStyle(.glass).tint(.red).padding(.top, 4)
             } else {
                 Button { compass.start() } label: {
-                    Label("开启指南针", systemImage: "safari").frame(maxWidth: .infinity)
+                    Label("开启指南针", systemImage: "safari").frame(maxWidth: .infinity).padding(.vertical, 5)
                 }
                 .buttonStyle(.glassProminent).tint(.blue).padding(.top, 4)
             }
@@ -106,7 +110,7 @@ struct CompassSection: View {
     private func dial(_ heading: Double) -> some View {
         ZStack {
             Circle()
-                .fill(Color.primary.opacity(0.04))
+                .fill(DS.tileFill)
             Circle()
                 .stroke(Color.primary.opacity(0.15), lineWidth: 1)
             ForEach(0..<12, id: \.self) { i in
@@ -220,32 +224,32 @@ struct NoiseSection: View {
     @StateObject private var noise = NoiseManager()
 
     var body: some View {
-        GlassSection(title: "噪音计", icon: "ear",
+        GlassSection(title: "噪音计", icon: "ear", tint: .orange,
                      footer: "用麦克风估算分贝，未校准只看强弱。点击开始后才会请求麦克风权限，不保存录音。") {
             if let db = noise.decibels {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(String(format: "%.0f", db))
-                        .font(.system(size: 44, weight: .bold, design: .rounded))
-                        .monospacedDigit()
+                        .dsNumber(size: 44, weight: .bold)
                         .contentTransition(.numericText())
                     Text("分贝 · \(noise.levelText)")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                     Spacer()
                 }
-                ProgressView(value: min(max(db / 120, 0), 1))
-                    .tint(db < 60 ? .green : (db < 85 ? .orange : .red))
+                BarGauge(label: "声级", valueText: noise.levelText,
+                         fraction: db / 120,
+                         tint: db < 60 ? .green : (db < 85 ? .orange : .red))
             } else {
                 GlassRow(icon: "ear", title: "状态", value: noise.statusText)
             }
             if noise.running {
                 Button(role: .destructive) { noise.stop() } label: {
-                    Label("停止测量", systemImage: "stop.circle").frame(maxWidth: .infinity)
+                    Label("停止测量", systemImage: "stop.circle").frame(maxWidth: .infinity).padding(.vertical, 5)
                 }
                 .buttonStyle(.glass).tint(.red).padding(.top, 4)
             } else {
                 Button { noise.start() } label: {
-                    Label("测量噪音", systemImage: "ear").frame(maxWidth: .infinity)
+                    Label("测量噪音", systemImage: "ear").frame(maxWidth: .infinity).padding(.vertical, 5)
                 }
                 .buttonStyle(.glassProminent).tint(.blue).padding(.top, 4)
             }
@@ -308,28 +312,31 @@ struct StepSection: View {
     @StateObject private var step = StepManager()
 
     var body: some View {
-        GlassSection(title: "步数", icon: "figure.walk",
+        GlassSection(title: "步数", icon: "figure.walk", tint: .green,
                      footer: "今日步数与距离，点击开始后才会请求「运动与健身」权限。") {
             if let steps = step.steps {
-                GlassRow(icon: "figure.walk", title: "今日步数", value: "\(steps) 步")
-                if let distance = step.distanceMeters {
-                    GlassDivider()
-                    GlassRow(icon: "ruler", title: "今日距离",
-                             value: distance >= 1000
-                                 ? String(format: "%.2f 公里", distance / 1000)
-                                 : String(format: "%.0f 米", distance))
+                HStack(spacing: 10) {
+                    MetricTile(icon: "figure.walk", label: "今日步数",
+                               value: "\(steps) 步", tint: .green)
+                    if let distance = step.distanceMeters {
+                        MetricTile(icon: "ruler", label: "今日距离",
+                                   value: distance >= 1000
+                                       ? String(format: "%.2f 公里", distance / 1000)
+                                       : String(format: "%.0f 米", distance),
+                                   tint: .teal)
+                    }
                 }
             } else {
                 GlassRow(icon: "figure.walk", title: "状态", value: step.statusText)
             }
             if step.running {
                 Button(role: .destructive) { step.stop() } label: {
-                    Label("停止读取", systemImage: "stop.circle").frame(maxWidth: .infinity)
+                    Label("停止读取", systemImage: "stop.circle").frame(maxWidth: .infinity).padding(.vertical, 5)
                 }
                 .buttonStyle(.glass).tint(.red).padding(.top, 4)
             } else {
                 Button { step.start() } label: {
-                    Label("读取今日步数", systemImage: "figure.walk").frame(maxWidth: .infinity)
+                    Label("读取今日步数", systemImage: "figure.walk").frame(maxWidth: .infinity).padding(.vertical, 5)
                 }
                 .buttonStyle(.glassProminent).tint(.blue).padding(.top, 4)
             }
@@ -371,7 +378,7 @@ struct PressureTrendChart: View {
                         }
                     }
                 }
-                .stroke(Color.blue, style: StrokeStyle(lineWidth: 2, lineJoin: .round))
+                .stroke(Color.cyan, style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
             }
         }
     }

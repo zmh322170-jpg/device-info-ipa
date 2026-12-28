@@ -86,12 +86,15 @@ struct GPSSection: View {
     @StateObject private var gps = LocationManager()
 
     var body: some View {
-        GlassSection(title: "GPS", icon: "location.fill",
+        GlassSection(title: "GPS", icon: "location.fill", tint: .blue,
                      footer: "点击开始后才会请求定位权限。室内信号弱时精度较差。") {
             if let loc = gps.location {
-                GlassRow(icon: "location", title: "纬度", value: String(format: "%.6f", loc.coordinate.latitude), tint: .red)
-                GlassDivider()
-                GlassRow(icon: "location", title: "经度", value: String(format: "%.6f", loc.coordinate.longitude), tint: .orange)
+                HStack(spacing: 10) {
+                    MetricTile(icon: "location", label: "纬度",
+                               value: String(format: "%.6f", loc.coordinate.latitude), tint: .red)
+                    MetricTile(icon: "location", label: "经度",
+                               value: String(format: "%.6f", loc.coordinate.longitude), tint: .orange)
+                }
                 if loc.verticalAccuracy >= 0 {
                     GlassDivider()
                     GlassRow(icon: "mountain.2", title: "海拔", value: String(format: "%.1f 米", loc.altitude), tint: .teal)
@@ -113,12 +116,12 @@ struct GPSSection: View {
             }
             if gps.running {
                 Button(role: .destructive) { gps.stop() } label: {
-                    Label("停止定位", systemImage: "stop.circle").frame(maxWidth: .infinity)
+                    Label("停止定位", systemImage: "stop.circle").frame(maxWidth: .infinity).padding(.vertical, 5)
                 }
                 .buttonStyle(.glass).tint(.red).padding(.top, 4)
             } else {
                 Button { gps.start() } label: {
-                    Label("开始定位", systemImage: "location.fill").frame(maxWidth: .infinity)
+                    Label("开始定位", systemImage: "location.fill").frame(maxWidth: .infinity).padding(.vertical, 5)
                 }
                 .buttonStyle(.glassProminent).tint(.blue).padding(.top, 4)
             }
@@ -258,11 +261,16 @@ struct AmbientLightSection: View {
     @StateObject private var light = AmbientLightManager()
 
     var body: some View {
-        GlassSection(title: "环境光（估算）", icon: "sun.max.fill",
+        GlassSection(title: "环境光（估算）", icon: "sun.max.fill", tint: .yellow,
                      footer: "iOS 不公开光线传感器数值，这里用后置摄像头曝光参数估算，只看强弱等级。读取时摄像头会工作，请勿遮挡镜头。") {
             if let lux = light.luxEstimate {
-                GlassRow(icon: "sun.max", title: "环境光（估算）",
-                         value: String(format: "约 %.0f lux · %@", lux, light.levelText), tint: .yellow)
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(String(format: "%.0f", lux))
+                        .dsNumber(size: 36, weight: .bold)
+                    Text("lux · \(light.levelText)")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                    Spacer()
+                }
                 if let iso = light.iso {
                     GlassDivider()
                     GlassRow(icon: "camera.aperture", title: "ISO", value: String(format: "%.0f", iso), tint: .orange)
@@ -276,12 +284,12 @@ struct AmbientLightSection: View {
             }
             if light.running {
                 Button(role: .destructive) { light.stop() } label: {
-                    Label("停止读取", systemImage: "stop.circle").frame(maxWidth: .infinity)
+                    Label("停止读取", systemImage: "stop.circle").frame(maxWidth: .infinity).padding(.vertical, 5)
                 }
                 .buttonStyle(.glass).tint(.red).padding(.top, 4)
             } else {
                 Button { light.start() } label: {
-                    Label("读取环境光", systemImage: "sun.max.fill").frame(maxWidth: .infinity)
+                    Label("读取环境光", systemImage: "sun.max.fill").frame(maxWidth: .infinity).padding(.vertical, 5)
                 }
                 .buttonStyle(.glassProminent).tint(.blue).padding(.top, 4)
             }
@@ -767,10 +775,12 @@ final class ChargingPowerManager: ObservableObject {
 
 struct BatteryChargingSection: View {
     var body: some View {
-        GlassSection(title: "电池", icon: "battery.100",
+        GlassSection(title: "电池", icon: "battery.100", tint: .green,
                      footer: "电量按 5% 步进显示。充电详情见底部「充电」页签。") {
             if DeviceInfo.batteryLevelValue >= 0 {
-                GlassRow(icon: "battery.100", title: "电量", value: DeviceInfo.batteryLevelText, tint: .green)
+                BarGauge(label: "电量", valueText: DeviceInfo.batteryLevelText,
+                         fraction: Double(DeviceInfo.batteryLevelValue),
+                         tint: DeviceInfo.batteryLevelValue <= 0.2 ? .red : .green)
             }
             if DeviceInfo.batteryStateText != "未知" {
                 GlassDivider()

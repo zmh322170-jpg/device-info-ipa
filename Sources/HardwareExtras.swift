@@ -84,7 +84,7 @@ enum SpecTable {
 struct SpecsSection: View {
     var body: some View {
         if let specs = SpecTable.specs(for: DeviceInfo.machineIdentifier) {
-            GlassSection(title: "规格参数", icon: "list.bullet.rectangle",
+            GlassSection(title: "规格参数", icon: "list.bullet.rectangle", tint: .indigo,
                          footer: "按机型查表显示的官方规格，非实时读取。") {
                 rows(specs)
             }
@@ -93,17 +93,21 @@ struct SpecsSection: View {
 
     @ViewBuilder
     private func rows(_ specs: DeviceSpecs) -> some View {
-        let items: [(String, String, String?)] = [
-            ("cpu", "芯片", specs.chip),
-            ("ruler", "制程", specs.process),
-            ("rectangle.3.group", "GPU", specs.gpu),
-            ("memorychip", "内存规格", specs.memory),
-            ("camera", "摄像头", specs.camera),
-            ("sun.max", "屏幕峰值亮度", specs.peakBrightness),
+        let items: [(String, String, String?, Color)] = [
+            ("cpu", "芯片", specs.chip, .blue),
+            ("ruler", "制程", specs.process, .teal),
+            ("rectangle.3.group", "GPU", specs.gpu, .purple),
+            ("memorychip", "内存规格", specs.memory, .indigo),
+            ("camera", "摄像头", specs.camera, .pink),
+            ("sun.max", "屏幕峰值亮度", specs.peakBrightness, .orange),
         ].filter { $0.2 != nil }
-        ForEach(Array(items.enumerated()), id: \.offset) { index, item in
-            if index > 0 { GlassDivider() }
-            GlassRow(icon: item.0, title: item.1, value: item.2 ?? "")
+        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10),
+                            GridItem(.flexible(), spacing: 10)],
+                  spacing: 10) {
+            ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                MetricTile(icon: item.0, label: item.1,
+                           value: item.2 ?? "", tint: item.3)
+            }
         }
     }
 }
@@ -116,17 +120,19 @@ struct HardwareTestSection: View {
     @StateObject private var speaker = SpeakerTester()
 
     var body: some View {
-        GlassSection(title: "硬件测试", icon: "wrench.and.screwdriver",
+        GlassSection(title: "硬件测试", icon: "wrench.and.screwdriver", tint: .orange,
                      footer: "扬声器测试请调高音量并摘下耳机；坏点检测点击切换颜色，下滑退出。") {
             HStack(spacing: 8) {
                 Button { speaker.play(pan: -1) } label: {
                     Label("左声道", systemImage: "speaker.wave.2")
                         .frame(maxWidth: .infinity)
+                        .padding(.vertical, 5)
                 }
                 .buttonStyle(.glass)
                 Button { speaker.play(pan: 1) } label: {
                     Label("右声道", systemImage: "speaker.wave.2")
                         .frame(maxWidth: .infinity)
+                        .padding(.vertical, 5)
                 }
                 .buttonStyle(.glass)
             }
@@ -136,17 +142,21 @@ struct HardwareTestSection: View {
                 } label: {
                     Label("震动测试", systemImage: "iphone.radiowaves.left.and.right")
                         .frame(maxWidth: .infinity)
+                        .padding(.vertical, 5)
                 }
                 .buttonStyle(.glass)
                 Button { showDeadPixel = true } label: {
                     Label("坏点检测", systemImage: "rectangle.inset.filled")
                         .frame(maxWidth: .infinity)
+                        .padding(.vertical, 5)
                 }
                 .buttonStyle(.glass)
             }
             Button { showTouchTest = true } label: {
                 Label("触摸测试", systemImage: "hand.draw")
+                    .font(.system(size: 16, weight: .semibold))
                     .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
             }
             .buttonStyle(.glassProminent)
             .tint(.blue)
@@ -257,9 +267,8 @@ struct TouchTestView: View {
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Text("当前 \(touchCount) 指 · 最多 \(maxTouches) 指")
-                        .font(.subheadline.weight(.semibold))
-                        .monospacedDigit()
+                    StatusPill(text: "当前 \(touchCount) 指 · 最多 \(maxTouches) 指",
+                               icon: "hand.draw", tint: .blue)
                     Spacer()
                     Button { clearID = UUID(); maxTouches = 0 } label: {
                         Image(systemName: "trash.circle.fill")

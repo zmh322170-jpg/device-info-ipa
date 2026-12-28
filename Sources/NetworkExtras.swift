@@ -192,16 +192,16 @@ struct SpeedTestSection: View {
     @StateObject private var tester = SpeedTester()
 
     var body: some View {
-        GlassSection(title: "全球网测速", icon: "speedometer",
+        GlassSection(title: "全球网测速", icon: "speedometer", tint: .green,
                      footer: "每节点测延迟和下载速度（限时约 8 秒，最多下载约 30MB，蜂窝网络请注意流量）。节点为公开测速文件，国内节点走 Cloudflare。") {
             ForEach(SpeedTester.nodes) { node in
                 if node.id != SpeedTester.nodes.first?.id { GlassDivider() }
                 HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(node.name).font(.subheadline)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(node.name).font(.system(size: 15, weight: .medium))
                         Text(resultText(node))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .font(.system(size: 13, design: .rounded))
+                            .foregroundStyle(tester.results[node.id]?.failed == true ? .red : .secondary)
                             .monospacedDigit()
                     }
                     Spacer()
@@ -215,17 +215,19 @@ struct SpeedTestSection: View {
                 Button(role: .destructive) { tester.stop() } label: {
                     Label("停止全部测速", systemImage: "stop.circle")
                         .frame(maxWidth: .infinity)
+                        .padding(.vertical, 5)
                 }
                 .buttonStyle(.glass).tint(.red).padding(.top, 4)
             } else {
                 Button { tester.testAll() } label: {
                     Label("一键全测", systemImage: "globe")
                         .frame(maxWidth: .infinity)
+                        .padding(.vertical, 5)
                 }
                 .buttonStyle(.glassProminent).tint(.blue).padding(.top, 4)
             }
             if let fastest = fastestNode {
-                GlassRow(icon: "hare", title: "最快节点", value: fastest)
+                GlassRow(icon: "hare", title: "最快节点", value: fastest, tint: .green)
             }
         }
         .onDisappear { tester.stop() }
@@ -285,25 +287,28 @@ struct WiFiSignalSection: View {
     @StateObject private var wifi = WiFiInfoManager()
 
     var body: some View {
-        GlassSection(title: "WiFi 与信号", icon: "wifi",
+        GlassSection(title: "WiFi 与信号", icon: "wifi", tint: .teal,
                      footer: "WiFi 名称需定位权限才能读取；信号强度为系统给的相对值。蜂窝信号格数 iOS 不公开，只能显示制式。") {
             if let ssid = wifi.ssid {
-                GlassRow(icon: "wifi", title: "WiFi 名称", value: ssid)
+                GlassRow(icon: "wifi", title: "WiFi 名称", value: ssid, tint: .teal)
                 if let signal = wifi.signalStrength {
                     GlassDivider()
-                    GlassRow(icon: "wifi", title: "WiFi 信号",
-                             value: "\(Int((signal * 100).rounded()))% · \(signalLevel(signal))")
+                    BarGauge(label: "WiFi 信号",
+                             valueText: "\(Int((signal * 100).rounded()))% · \(signalLevel(signal))",
+                             fraction: signal,
+                             tint: signal < 0.3 ? .red : (signal < 0.6 ? .orange : .green))
                 }
             } else {
-                GlassRow(icon: "wifi.slash", title: "状态", value: wifi.statusText)
+                GlassRow(icon: "wifi.slash", title: "状态", value: wifi.statusText, tint: .gray)
             }
             if DeviceInfo.radioTechText != "未知" {
                 GlassDivider()
-                GlassRow(icon: "cellularbars", title: "蜂窝制式", value: DeviceInfo.radioTechText)
+                GlassRow(icon: "cellularbars", title: "蜂窝制式", value: DeviceInfo.radioTechText, tint: .blue)
             }
             Button { wifi.fetch() } label: {
                 Label(wifi.loading ? "读取中…" : "读取 WiFi 名称", systemImage: "wifi")
                     .frame(maxWidth: .infinity)
+                    .padding(.vertical, 5)
             }
             .buttonStyle(.glassProminent).tint(.blue)
             .disabled(wifi.loading)
@@ -429,10 +434,11 @@ struct DNSPortSection: View {
     @State private var portText = "443"
 
     var body: some View {
-        GlassSection(title: "DNS 与端口", icon: "magnifyingglass") {
+        GlassSection(title: "DNS 与端口", icon: "magnifyingglass", tint: .purple) {
             HStack(spacing: 8) {
                 TextField("域名，如 www.baidu.com", text: $dnsHost)
-                    .textFieldStyle(.roundedBorder)
+                    .padding(.horizontal, 11).padding(.vertical, 9)
+                    .background(DS.tileFill, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
                     .keyboardType(.URL)
@@ -441,19 +447,21 @@ struct DNSPortSection: View {
                     .disabled(tool.dnsLoading)
             }
             if !tool.dnsStatus.isEmpty {
-                GlassRow(icon: "magnifyingglass", title: "DNS", value: tool.dnsStatus)
+                GlassRow(icon: "magnifyingglass", title: "DNS", value: tool.dnsStatus, tint: .purple)
             }
             ForEach(tool.dnsResults, id: \.self) { ip in
-                GlassRow(icon: "network", title: "解析地址", value: ip)
+                GlassRow(icon: "network", title: "解析地址", value: ip, tint: .indigo)
             }
             GlassDivider()
             HStack(spacing: 8) {
                 TextField("IP 或域名", text: $portHost)
-                    .textFieldStyle(.roundedBorder)
+                    .padding(.horizontal, 11).padding(.vertical, 9)
+                    .background(DS.tileFill, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
                 TextField("端口", text: $portText)
-                    .textFieldStyle(.roundedBorder)
+                    .padding(.horizontal, 11).padding(.vertical, 9)
+                    .background(DS.tileFill, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                     .keyboardType(.numberPad)
                     .frame(width: 76)
                 Button("检测") { tool.checkPort(host: portHost, portText: portText) }
@@ -461,7 +469,7 @@ struct DNSPortSection: View {
                     .disabled(tool.portLoading)
             }
             if !tool.portStatus.isEmpty {
-                GlassRow(icon: "door.left.hand.open", title: "端口", value: tool.portStatus)
+                GlassRow(icon: "door.left.hand.open", title: "端口", value: tool.portStatus, tint: .orange)
             }
         }
     }
@@ -507,29 +515,33 @@ struct TrafficSection: View {
     @State private var refreshID = UUID()
 
     var body: some View {
-        GlassSection(title: "流量统计", icon: "arrow.up.arrow.down",
+        GlassSection(title: "流量统计", icon: "arrow.up.arrow.down", tint: .indigo,
                      footer: "本次开机以来累计流量，重启清零。") {
             let wifi = TrafficStats.traffic(interface: "en0")
             let cell = TrafficStats.traffic(interface: "pdp_ip0")
             if let wifi {
-                GlassRow(icon: "wifi", title: "WiFi 下载", value: TrafficStats.format(wifi.received))
-                GlassDivider()
-                GlassRow(icon: "wifi", title: "WiFi 上传", value: TrafficStats.format(wifi.sent))
+                HStack(spacing: 10) {
+                    MetricTile(icon: "arrow.down.circle", label: "WiFi 下载",
+                               value: TrafficStats.format(wifi.received), tint: .teal)
+                    MetricTile(icon: "arrow.up.circle", label: "WiFi 上传",
+                               value: TrafficStats.format(wifi.sent), tint: .blue)
+                }
             }
             if let cell {
-                if wifi != nil { GlassDivider() }
-                GlassRow(icon: "antenna.radiowaves.left.and.right", title: "蜂窝下载",
-                         value: TrafficStats.format(cell.received))
-                GlassDivider()
-                GlassRow(icon: "antenna.radiowaves.left.and.right", title: "蜂窝上传",
-                         value: TrafficStats.format(cell.sent))
+                HStack(spacing: 10) {
+                    MetricTile(icon: "arrow.down.circle", label: "蜂窝下载",
+                               value: TrafficStats.format(cell.received), tint: .indigo)
+                    MetricTile(icon: "arrow.up.circle", label: "蜂窝上传",
+                               value: TrafficStats.format(cell.sent), tint: .purple)
+                }
             }
             if wifi == nil && cell == nil {
-                GlassRow(icon: "arrow.up.arrow.down", title: "状态", value: "读不到流量数据")
+                GlassRow(icon: "arrow.up.arrow.down", title: "状态", value: "读不到流量数据", tint: .gray)
             }
             Button { refreshID = UUID() } label: {
                 Label("刷新流量", systemImage: "arrow.clockwise")
                     .frame(maxWidth: .infinity)
+                    .padding(.vertical, 5)
             }
             .buttonStyle(.glass)
             .padding(.top, 4)

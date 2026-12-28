@@ -46,7 +46,7 @@ struct ContentView: View {
     var body: some View {
         TabView {
             DeviceInfoView()
-                .tabItem { Label("设备信息", systemImage: "iphone") }
+                .tabItem { Label("设备", systemImage: "iphone") }
             HardwareView()
                 .tabItem { Label("硬件", systemImage: "cpu") }
             SensorView()
@@ -56,6 +56,7 @@ struct ContentView: View {
             NavigationStack { ChargingDashboardView() }
                 .tabItem { Label("充电", systemImage: "bolt.fill") }
         }
+        .tint(DS.accent)
     }
 }
 
@@ -72,8 +73,9 @@ struct HardwareView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                LazyVStack(spacing: 12) {
+                LazyVStack(spacing: DS.cardSpacing) {
                     cpuHeroCard
+                    hardwareTiles
                     SpecsSection()
                     processorSection
                     memorySection
@@ -84,7 +86,8 @@ struct HardwareView: View {
                     HardwareTestSection()
                     copyButton
                 }
-                .padding(16)
+                .padding(.horizontal, DS.pagePadding)
+                .padding(.vertical, 8)
                 .id(refreshID)
             }
             .glassPageBackground()
@@ -101,46 +104,49 @@ struct HardwareView: View {
     }
 
     private var cpuHeroCard: some View {
-        HStack(spacing: 18) {
-            cpuRing
-            VStack(alignment: .leading, spacing: 4) {
-                Text("CPU 占用率")
-                    .font(.title2.bold())
+        let usage = cpu.usagePercent ?? 0
+        return HStack(spacing: 18) {
+            RingGauge(fraction: usage / 100,
+                      centerText: cpu.usagePercent == nil
+                          ? "--" : String(format: "%.0f%%", usage),
+                      caption: "CPU 占用",
+                      tint: usage > 80 ? .red : .blue,
+                      size: 108, lineWidth: 10)
+            VStack(alignment: .leading, spacing: 8) {
+                Text("处理器")
+                    .font(.system(size: 22, weight: .bold))
                 Text("\(ProcessInfo.processInfo.processorCount) 核 · 活跃 \(ProcessInfo.processInfo.activeProcessorCount) 核")
                     .font(.subheadline).foregroundStyle(.secondary)
-                Text("热状态：\(DeviceInfo.thermalStateText)")
-                    .font(.subheadline).foregroundStyle(.secondary)
+                StatusPill(text: "热状态 \(DeviceInfo.thermalStateText)",
+                           icon: "thermometer.medium",
+                           tint: DeviceInfo.thermalStateText == "正常" ? .green : .orange)
             }
-            Spacer()
+            Spacer(minLength: 0)
         }
-        .padding(20)
-        .glassCard(cornerRadius: 20)
+        .padding(18)
+        .glassCard()
     }
 
-    private var cpuRing: some View {
-        let usage = cpu.usagePercent ?? 0
-        return ZStack {
-            Circle().stroke(Color.primary.opacity(0.12), lineWidth: 9)
-            Circle()
-                .trim(from: CGFloat(0),
-                      to: CGFloat(min(max(usage / 100, 0), 1)))
-                .stroke(usage > 80 ? Color.red : Color.blue,
-                        style: StrokeStyle(lineWidth: 9, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-                .animation(.easeInOut(duration: 0.4), value: usage)
-            VStack(spacing: 0) {
-                Text(cpu.usagePercent == nil
-                     ? "--" : String(format: "%.0f%%", usage))
-                    .font(.headline).monospacedDigit()
-                Image(systemName: "cpu")
-                    .font(.caption).foregroundStyle(.blue)
-            }
+    private var hardwareTiles: some View {
+        HStack(spacing: 10) {
+            MetricTile(icon: "memorychip", label: "内存",
+                       value: DeviceInfo.memoryText,
+                       detail: DeviceInfo.availableMemoryText == "未知"
+                           ? nil : "可用约 \(DeviceInfo.availableMemoryText)",
+                       tint: .teal)
+            MetricTile(icon: "internaldrive", label: "存储可用",
+                       value: DeviceInfo.freeStorageText,
+                       detail: "已用 \(DeviceInfo.storageUsageText)",
+                       tint: .indigo)
+            MetricTile(icon: "speedometer", label: "刷新率",
+                       value: "\(UIScreen.main.maximumFramesPerSecond) Hz",
+                       detail: DeviceInfo.screenResolutionText,
+                       tint: .purple)
         }
-        .frame(width: 80, height: 80)
     }
 
     private var processorSection: some View {
-        GlassSection(title: "处理器", icon: "cpu") {
+        GlassSection(title: "处理器", icon: "cpu", tint: .blue) {
             GlassRow(icon: "cpu", title: "CPU 核心数",
                      value: "\(ProcessInfo.processInfo.processorCount) 核",
                      tint: .blue)
@@ -150,24 +156,16 @@ struct HardwareView: View {
                      tint: .indigo)
             if let usage = cpu.usagePercent {
                 GlassDivider()
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text("CPU 占用率").font(.subheadline)
-                        Spacer()
-                        Text(String(format: "%.1f%%", usage))
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(.secondary).monospacedDigit()
-                    }
-                    ProgressView(value: min(max(usage / 100, 0), 1))
-                        .tint(usage > 80 ? .red : .blue)
-                }
-                .padding(.vertical, 3)
+                BarGauge(label: "CPU 占用率",
+                         valueText: String(format: "%.1f%%", usage),
+                         fraction: usage / 100,
+                         tint: usage > 80 ? .red : .blue)
             }
         }
     }
 
     private var memorySection: some View {
-        GlassSection(title: "内存", icon: "memorychip") {
+        GlassSection(title: "内存", icon: "memorychip", tint: .teal) {
             GlassRow(icon: "memorychip", title: "内存总量",
                      value: DeviceInfo.memoryText, tint: .teal)
             if DeviceInfo.availableMemoryText != "未知" {
@@ -212,7 +210,7 @@ struct HardwareView: View {
     }
 
     private var chipTemperatureSection: some View {
-        GlassSection(title: "芯片温度", icon: "thermometer.medium") {
+        GlassSection(title: "芯片温度", icon: "thermometer.medium", tint: .orange) {
             GlassRow(icon: "thermometer.medium", title: "热状态",
                      value: DeviceInfo.thermalStateText, tint: .orange)
             if let hottest = chipSensors.first {
@@ -233,7 +231,7 @@ struct HardwareView: View {
     }
 
     private var storageSection: some View {
-        GlassSection(title: "存储", icon: "internaldrive",
+        GlassSection(title: "存储", icon: "internaldrive", tint: .indigo,
                      footer: "可用空间按系统「重要用途」口径计算，与设置里显示接近。") {
             GlassRow(icon: "internaldrive", title: "总容量", value: DeviceInfo.totalStorageText, tint: .blue)
             GlassDivider()
@@ -241,22 +239,15 @@ struct HardwareView: View {
             GlassDivider()
             GlassRow(icon: "internaldrive", title: "已用空间", value: DeviceInfo.usedStorageText, tint: .orange)
             GlassDivider()
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text("使用率").font(.subheadline)
-                    Spacer()
-                    Text(DeviceInfo.storageUsageText)
-                        .font(.subheadline.weight(.medium)).foregroundStyle(.secondary).monospacedDigit()
-                }
-                ProgressView(value: DeviceInfo.storageUsageFraction)
-                    .tint(DeviceInfo.storageUsageFraction > 0.9 ? .red : .blue)
-            }
-            .padding(.vertical, 3)
+            BarGauge(label: "使用率",
+                     valueText: DeviceInfo.storageUsageText,
+                     fraction: DeviceInfo.storageUsageFraction,
+                     tint: DeviceInfo.storageUsageFraction > 0.9 ? .red : .blue)
         }
     }
 
     private var screenSection: some View {
-        GlassSection(title: "屏幕", icon: "rectangle.inset.filled") {
+        GlassSection(title: "屏幕", icon: "rectangle.inset.filled", tint: .purple) {
             GlassRow(icon: "rectangle.inset.filled", title: "分辨率", value: DeviceInfo.screenResolutionText, tint: .purple)
             GlassDivider()
             GlassRow(icon: "rectangle", title: "逻辑尺寸", value: DeviceInfo.screenPointsText, tint: .indigo)
@@ -279,8 +270,9 @@ struct HardwareView: View {
         } label: {
             Label(copied ? "已复制" : "一键复制全部信息",
                   systemImage: copied ? "checkmark.circle.fill" : "doc.on.doc")
+                .font(.system(size: 16, weight: .semibold))
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 4)
+                .padding(.vertical, 7)
         }
         .buttonStyle(.glass)
     }
@@ -292,16 +284,18 @@ struct DeviceInfoView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                LazyVStack(spacing: 12) {
+                LazyVStack(spacing: DS.cardSpacing) {
                     BatteryHeroCard()
+                    deviceTiles
                     deviceSection
                     systemSection
                 }
-                .padding(16)
+                .padding(.horizontal, DS.pagePadding)
+                .padding(.vertical, 8)
                 .id(refreshID)
             }
             .glassPageBackground()
-            .navigationTitle("设备信息")
+            .navigationTitle("设备")
             .toolbar {
                 Button { refreshID = UUID() } label: {
                     Image(systemName: "arrow.clockwise")
@@ -315,8 +309,21 @@ struct DeviceInfoView: View {
         }
     }
 
+    private var deviceTiles: some View {
+        HStack(spacing: 10) {
+            MetricTile(icon: "clock", label: "已运行",
+                       value: DeviceInfo.uptimeText, tint: .blue)
+            MetricTile(icon: "internaldrive", label: "存储可用",
+                       value: DeviceInfo.freeStorageText,
+                       detail: "已用 \(DeviceInfo.storageUsageText)",
+                       tint: .indigo)
+            MetricTile(icon: "memorychip", label: "内存",
+                       value: DeviceInfo.memoryText, tint: .teal)
+        }
+    }
+
     private var deviceSection: some View {
-        GlassSection(title: "设备", icon: "iphone") {
+        GlassSection(title: "设备", icon: "iphone", tint: .blue) {
             GlassRow(icon: "iphone", title: "设备名称", value: UIDevice.current.name, tint: .blue)
             GlassDivider()
             GlassRow(icon: "iphone.gen3", title: "型号", value: DeviceInfo.modelName, tint: .indigo)
@@ -332,7 +339,7 @@ struct DeviceInfoView: View {
     }
 
     private var systemSection: some View {
-        GlassSection(title: "系统", icon: "gearshape.2") {
+        GlassSection(title: "系统", icon: "gearshape.2", tint: .gray) {
             GlassRow(icon: "clock", title: "已运行时间", value: DeviceInfo.uptimeText, tint: .blue)
             GlassDivider()
             GlassRow(icon: "globe", title: "语言", value: DeviceInfo.languageText, tint: .teal)
@@ -351,47 +358,41 @@ struct DeviceInfoView: View {
 struct BatteryHeroCard: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 10)) { _ in
+            let level = DeviceInfo.batteryLevelValue
+            let fraction = level >= 0 ? Double(level) : 0
+            let tint: Color = fraction <= 0.2 ? .red
+                : (DeviceInfo.isCharging ? .green : .blue)
             HStack(spacing: 18) {
-                batteryRing
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("电量")
-                        .font(.title2.bold())
-                    Text(DeviceInfo.batteryStateText)
-                        .font(.subheadline).foregroundStyle(.secondary)
-                    Text(ProcessInfo.processInfo.isLowPowerModeEnabled
-                         ? "低电量模式已开启" : "低电量模式未开启")
-                        .font(.subheadline).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(DeviceInfo.modelName)
+                        .font(.system(size: 24, weight: .bold))
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.75)
+                    Text("\(UIDevice.current.systemName) \(UIDevice.current.systemVersion) · \(DeviceInfo.machineIdentifier)")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                    HStack(spacing: 6) {
+                        StatusPill(text: DeviceInfo.batteryStateText,
+                                   icon: DeviceInfo.isCharging ? "bolt.fill" : "battery.100",
+                                   tint: tint)
+                        if ProcessInfo.processInfo.isLowPowerModeEnabled {
+                            StatusPill(text: "低电量模式", icon: "battery.25",
+                                       tint: .orange)
+                        }
+                    }
                 }
-                Spacer()
+                Spacer(minLength: 0)
+                RingGauge(fraction: fraction,
+                          centerText: DeviceInfo.batteryLevelText,
+                          caption: "电量",
+                          tint: tint,
+                          size: 108, lineWidth: 10)
             }
-            .padding(20)
-            .glassCard(cornerRadius: 20)
+            .padding(18)
+            .glassCard()
         }
-    }
-
-    private var batteryRing: some View {
-        let level = DeviceInfo.batteryLevelValue
-        let fraction = level >= 0 ? Double(level) : 0
-        let tint: Color = fraction <= 0.2 ? .red
-            : (DeviceInfo.isCharging ? .green : .blue)
-        return ZStack {
-            Circle().stroke(Color.primary.opacity(0.12), lineWidth: 9)
-            Circle()
-                .trim(from: CGFloat(0),
-                      to: CGFloat(min(max(fraction, 0), 1)))
-                .stroke(tint,
-                        style: StrokeStyle(lineWidth: 9, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-                .animation(.easeInOut(duration: 0.4), value: fraction)
-            VStack(spacing: 0) {
-                Text(DeviceInfo.batteryLevelText)
-                    .font(.headline).monospacedDigit()
-                Image(systemName: DeviceInfo.isCharging
-                      ? "bolt.fill" : "battery.100")
-                    .font(.caption).foregroundStyle(tint)
-            }
-        }
-        .frame(width: 80, height: 80)
     }
 }
 

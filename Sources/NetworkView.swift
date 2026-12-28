@@ -396,7 +396,8 @@ struct NetworkView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                LazyVStack(spacing: 12) {
+                LazyVStack(spacing: DS.cardSpacing) {
+                    connectionHero
                     connectionSection
                     NetworkDetailSection()
                     WiFiSignalSection()
@@ -406,7 +407,8 @@ struct NetworkView: View {
                     TrafficSection()
                     lanSection
                 }
-                .padding(16)
+                .padding(.horizontal, DS.pagePadding)
+                .padding(.vertical, 8)
             }
             .glassPageBackground()
             .navigationTitle("网络")
@@ -414,37 +416,71 @@ struct NetworkView: View {
         .onDisappear { scanner.stop() }
     }
 
+    private var connectionHero: some View {
+        HStack(spacing: 16) {
+            IconTile(icon: network.connectionText == "Wi-Fi" ? "wifi"
+                         : (network.connectionText == "无网络" ? "wifi.slash"
+                            : "antenna.radiowaves.left.and.right"),
+                     tint: network.connectionText == "无网络" ? .red : .blue,
+                     size: 52)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(network.connectionText)
+                    .font(.system(size: 24, weight: .bold))
+                HStack(spacing: 6) {
+                    if DeviceInfo.radioTechText != "未知" {
+                        StatusPill(text: DeviceInfo.radioTechText,
+                                   icon: "cellularbars", tint: .blue)
+                    }
+                    if network.isExpensive {
+                        StatusPill(text: "计费网络",
+                                   icon: "exclamationmark.triangle", tint: .orange)
+                    }
+                    if network.isConstrained {
+                        StatusPill(text: "低数据模式", icon: "tortoise", tint: .gray)
+                    }
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(18)
+        .glassCard()
+    }
+
     private var connectionSection: some View {
-        GlassSection(title: "连接", icon: "wifi") {
-            GlassRow(icon: "wifi", title: "连接类型", value: network.connectionText)
+        GlassSection(title: "连接", icon: "wifi", tint: .blue) {
+            GlassRow(icon: "wifi", title: "连接类型", value: network.connectionText, tint: .blue)
             if let wifiIP = DeviceInfo.ipAddress(interface: "en0") {
                 GlassDivider()
-                GlassRow(icon: "network", title: "Wi-Fi IP", value: wifiIP)
+                GlassRow(icon: "network", title: "Wi-Fi IP", value: wifiIP, tint: .teal)
             }
             if let cellIP = DeviceInfo.ipAddress(interface: "pdp_ip0") {
                 GlassDivider()
-                GlassRow(icon: "antenna.radiowaves.left.and.right", title: "蜂窝 IP", value: cellIP)
+                GlassRow(icon: "antenna.radiowaves.left.and.right", title: "蜂窝 IP", value: cellIP, tint: .indigo)
             }
             if DeviceInfo.radioTechText != "未知" {
                 GlassDivider()
-                GlassRow(icon: "cellularbars", title: "蜂窝网络", value: DeviceInfo.radioTechText)
+                GlassRow(icon: "cellularbars", title: "蜂窝网络", value: DeviceInfo.radioTechText, tint: .blue)
             }
             if network.isExpensive {
                 GlassDivider()
-                GlassRow(icon: "exclamationmark.triangle", title: "计费网络", value: "是（流量可能计费）")
+                GlassRow(icon: "exclamationmark.triangle", title: "计费网络", value: "是（流量可能计费）", tint: .orange)
             }
             if network.isConstrained {
                 GlassDivider()
-                GlassRow(icon: "tortoise", title: "低数据模式", value: "已开启")
+                GlassRow(icon: "tortoise", title: "低数据模式", value: "已开启", tint: .gray)
             }
         }
     }
 
     private var publicIPSection: some View {
-        GlassSection(title: "公网 IP", icon: "globe",
+        GlassSection(title: "公网 IP", icon: "globe", tint: .indigo,
                      footer: "通过公开 IP 接口查询（多接口自动切换），归属地为 IP 数据库结果，可能与实际位置有偏差。") {
             if let ip = publicIP.ip {
-                GlassRow(icon: "globe", title: "公网 IP", value: ip, tint: .indigo)
+                Text(ip)
+                    .dsNumber(size: 26, weight: .bold)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .textSelection(.enabled)
                 if let location = publicIP.locationText {
                     GlassDivider()
                     GlassRow(icon: "mappin.and.ellipse", title: "归属地", value: location, tint: .pink)
@@ -459,6 +495,7 @@ struct NetworkView: View {
             Button { publicIP.fetch() } label: {
                 Label(publicIP.loading ? "获取中…" : "获取公网 IP", systemImage: "arrow.down.circle")
                     .frame(maxWidth: .infinity)
+                    .padding(.vertical, 5)
             }
             .buttonStyle(.glassProminent)
             .tint(.blue)
@@ -468,7 +505,7 @@ struct NetworkView: View {
     }
 
     private var lanSection: some View {
-        GlassSection(title: "局域网扫描", icon: "radar",
+        GlassSection(title: "局域网扫描", icon: "radar", tint: .teal,
                      footer: "扫描同网段 1-254 地址的常用端口。首次扫描需允许「本地网络」权限。只开特定端口或防火墙严格的设备可能扫不到，结果不含本机。") {
             if let wifiIP = DeviceInfo.ipAddress(interface: "en0") {
                 GlassRow(icon: "wifi", title: "本机 Wi-Fi IP", value: wifiIP, tint: .blue)
@@ -476,14 +513,13 @@ struct NetworkView: View {
             }
             GlassRow(icon: "antenna.radiowaves.left.and.right", title: "状态", value: scanner.statusText, tint: .teal)
             if scanner.scanning {
-                ProgressView(value: scanner.progress) {
-                    Text("扫描进度 \(Int(scanner.progress * 100))%")
-                        .font(.caption).foregroundStyle(.secondary).monospacedDigit()
-                }
-                .tint(.blue)
+                BarGauge(label: "扫描进度",
+                         valueText: "\(Int(scanner.progress * 100))%",
+                         fraction: scanner.progress, tint: .blue)
                 Button(role: .destructive) { scanner.stop() } label: {
                     Label("停止扫描", systemImage: "stop.circle")
                         .frame(maxWidth: .infinity)
+                        .padding(.vertical, 5)
                 }
                 .buttonStyle(.glass)
                 .tint(.red)
@@ -491,6 +527,7 @@ struct NetworkView: View {
                 Button { scanner.start() } label: {
                     Label("扫描局域网设备", systemImage: "radar")
                         .frame(maxWidth: .infinity)
+                        .padding(.vertical, 5)
                 }
                 .buttonStyle(.glassProminent)
                 .tint(.blue)

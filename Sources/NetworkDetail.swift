@@ -181,26 +181,40 @@ struct NetworkDetailSection: View {
         let sims = NetworkDetail.simDetails()
         let ifaces = NetworkDetail.interfaces()
         let dns = NetworkDetail.dnsServers()
-        GlassSection(title: "网络详情", icon: "antenna.radiowaves.left.and.right",
+        GlassSection(title: "网络详情", icon: "antenna.radiowaves.left.and.right", tint: .blue,
                      footer: "频段、RSRP、PCI、Wi-Fi 信道 iOS 不公开给普通 App，蜂窝详细拨 *3001#12345#* 用 Field Test 看。") {
             ForEach(Array(sims.enumerated()), id: \.element.id) { index, sim in
-                if index > 0 { GlassDivider() }
-                GlassRow(icon: "simcard", title: "SIM 卡 \(index + 1)", value: "")
-                ForEach(sim.rows, id: \.0) { row in
-                    GlassRow(icon: "cellularbars", title: row.0, value: row.1)
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 8) {
+                        IconTile(icon: "simcard", tint: .blue, size: 26)
+                        Text("SIM 卡 \(index + 1)")
+                            .font(.system(size: 16, weight: .semibold))
+                        if sim.rows.contains(where: { $0.0 == "数据卡" }) {
+                            StatusPill(text: "当前上网卡", icon: "checkmark", tint: .green)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    ForEach(sim.rows.filter { $0.0 != "数据卡" }, id: \.0) { row in
+                        GlassRow(icon: "cellularbars", title: row.0, value: row.1, tint: .blue)
+                    }
                 }
+                .padding(12)
+                .background(DS.tileFill,
+                            in: RoundedRectangle(cornerRadius: DS.tileRadius,
+                                                 style: .continuous))
             }
             if !sims.isEmpty { GlassDivider() }
             if wifi.rows.isEmpty {
-                GlassRow(icon: "wifi.slash", title: "Wi-Fi 详情", value: wifi.statusText)
+                GlassRow(icon: "wifi.slash", title: "Wi-Fi 详情", value: wifi.statusText, tint: .gray)
             } else {
                 ForEach(wifi.rows, id: \.0) { row in
-                    GlassRow(icon: "wifi", title: row.0, value: row.1)
+                    GlassRow(icon: "wifi", title: row.0, value: row.1, tint: .teal)
                 }
             }
             Button { wifi.fetch() } label: {
                 Label(wifi.loading ? "读取中…" : "读取 Wi-Fi 详情", systemImage: "wifi")
                     .frame(maxWidth: .infinity)
+                    .padding(.vertical, 5)
             }
             .buttonStyle(.glassProminent).tint(.blue)
             .disabled(wifi.loading)
@@ -209,13 +223,14 @@ struct NetworkDetailSection: View {
                 GlassDivider()
                 ForEach(ifaces) { iface in
                     GlassRow(icon: "network", title: "\(iface.name) \(iface.family)",
-                             value: iface.netmask.map { "\(iface.address) / \($0)" } ?? iface.address)
+                             value: iface.netmask.map { "\(iface.address) / \($0)" } ?? iface.address,
+                             tint: .indigo)
                 }
             }
             if !dns.isEmpty {
                 GlassDivider()
                 ForEach(dns, id: \.self) { server in
-                    GlassRow(icon: "server.rack", title: "DNS 服务器", value: server)
+                    GlassRow(icon: "server.rack", title: "DNS 服务器", value: server, tint: .purple)
                 }
             }
             Button {
@@ -226,12 +241,14 @@ struct NetworkDetailSection: View {
             } label: {
                 Label("复制 Field Test 代码并打开拨号", systemImage: "antenna.radiowaves.left.and.right")
                     .frame(maxWidth: .infinity)
+                    .padding(.vertical, 5)
             }
             .buttonStyle(.glassProminent).tint(.orange)
             .padding(.top, 4)
             Button { refreshID = UUID() } label: {
                 Label("刷新网络详情", systemImage: "arrow.clockwise")
                     .frame(maxWidth: .infinity)
+                    .padding(.vertical, 5)
             }
             .buttonStyle(.glass)
             .padding(.top, 4)
