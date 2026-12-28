@@ -152,7 +152,7 @@ final class WiFiDetailManager: ObservableObject {
                 rows.append(("路由器 MAC (BSSID)", network.bssid))
                 rows.append(("信号强度", "\(Int((network.signalStrength * 100).rounded()))%"))
                 rows.append(("加密方式", Self.securityName(network.securityType)))
-                rows.append(("自动加入", network.autoJoined ? "是" : "否"))
+                rows.append(("自动加入", network.didAutoJoin ? "是" : "否"))
                 self.rows = rows
                 self.statusText = "已读取"
             }
