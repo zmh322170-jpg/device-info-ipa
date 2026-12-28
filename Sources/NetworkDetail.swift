@@ -219,11 +219,12 @@ struct NetworkDetailSection: View {
                 }
             }
             Button {
-                if let url = URL(string: "tel:*3001%2312345%23*") {
+                UIPasteboard.general.string = "*3001#12345#*"
+                if let url = URL(string: "tel://") {
                     UIApplication.shared.open(url)
                 }
             } label: {
-                Label("打开 Field Test 看频段信号", systemImage: "antenna.radiowaves.left.and.right")
+                Label("复制 Field Test 代码并打开拨号", systemImage: "antenna.radiowaves.left.and.right")
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.glassProminent).tint(.orange)
