@@ -398,6 +398,7 @@ struct NetworkView: View {
             ScrollView {
                 LazyVStack(spacing: 12) {
                     connectionSection
+                    NetworkDetailSection()
                     WiFiSignalSection()
                     publicIPSection
                     SpeedTestSection()
