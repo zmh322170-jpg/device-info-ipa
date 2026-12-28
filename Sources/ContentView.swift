@@ -58,14 +58,16 @@ final class NetworkMonitor: ObservableObject {
 struct ContentView: View {
     var body: some View {
         TabView {
-            DeviceInfoView()
-                .tabItem { Label("设备", systemImage: "iphone") }
+            DashboardView()
+                .tabItem { Label("总览", systemImage: "square.grid.2x2") }
             HardwareView()
                 .tabItem { Label("硬件", systemImage: "cpu") }
             SensorView()
                 .tabItem { Label("传感器", systemImage: "gyroscope") }
             NetworkView()
                 .tabItem { Label("网络", systemImage: "network") }
+            ToolsView()
+                .tabItem { Label("工具", systemImage: "wrench.and.screwdriver") }
         }
         .tint(DS.accent)
     }
@@ -91,7 +93,9 @@ struct HardwareView: View {
                     SpecsSection()
                     processorSection
                     memorySection
+                    PerformanceSection()
                     BatteryDetailSection(power: chipPower)
+                    BatteryHealthSection()
                     storageSection
                     screenSection
                     chipTemperatureSection

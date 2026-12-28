@@ -43,6 +43,10 @@
 	<string>用于在传感器页面测量环境噪音分贝，不保存录音。</string>
 	<key>NSMotionUsageDescription</key>
 	<string>用于读取气压计数据，在传感器页面显示气压和相对海拔变化。</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
