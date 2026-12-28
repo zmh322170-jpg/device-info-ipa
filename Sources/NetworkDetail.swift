@@ -26,10 +26,11 @@ enum NetworkDetail {
             if let tech = techs[key] {
                 rows.append(("当前制式", radioName(tech)))
             }
-            if let mcc = carrier.mobileCountryCode, let mnc = carrier.mobileNetworkCode {
+            if let mcc = carrier.mobileCountryCode, let mnc = carrier.mobileNetworkCode,
+               mcc != "65535", mnc != "65535" {
                 rows.append(("PLMN (MCC-MNC)", "\(mcc)-\(mnc)"))
             }
-            if let iso = carrier.isoCountryCode, !iso.isEmpty {
+            if let iso = carrier.isoCountryCode, !iso.isEmpty, iso != "--" {
                 rows.append(("国家代码", iso.uppercased()))
             }
             rows.append(("VoIP", carrier.allowsVOIP ? "支持" : "不支持"))
