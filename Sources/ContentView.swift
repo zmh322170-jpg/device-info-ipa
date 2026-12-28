@@ -10,6 +10,7 @@ final class NetworkMonitor: ObservableObject {
     @Published var connectionText = "检测中…"
     @Published var isExpensive = false
     @Published var isConstrained = false
+    @Published var gatewayText: String?
 
     private let monitor = NWPathMonitor()
     private let queue = DispatchQueue(label: "deviceinfo.network")
@@ -28,10 +29,22 @@ final class NetworkMonitor: ObservableObject {
             } else {
                 text = "其他"
             }
+            let gateway = path.gateways.compactMap { endpoint -> String? in
+                if case let .hostPort(host, _) = endpoint {
+                    var text = "\(host)"
+                    if let pct = text.firstIndex(of: "%") {
+                        text = String(text[..<pct])
+                    }
+                    // 只留 IPv4 网关，IPv6 网关不展示
+                    return text.contains(".") && !text.contains(":") ? text : nil
+                }
+                return nil
+            }.first
             DispatchQueue.main.async {
                 self?.connectionText = text
                 self?.isExpensive = path.isExpensive
                 self?.isConstrained = path.isConstrained
+                self?.gatewayText = gateway
             }
         }
         monitor.start(queue: queue)
@@ -53,8 +66,6 @@ struct ContentView: View {
                 .tabItem { Label("传感器", systemImage: "gyroscope") }
             NetworkView()
                 .tabItem { Label("网络", systemImage: "network") }
-            NavigationStack { ChargingDashboardView() }
-                .tabItem { Label("充电", systemImage: "bolt.fill") }
         }
         .tint(DS.accent)
     }
@@ -69,6 +80,7 @@ struct HardwareView: View {
     @StateObject private var network = NetworkMonitor()
     @State private var refreshID = UUID()
     @State private var copied = false
+    @State private var showAllChipSensors = false
 
     var body: some View {
         NavigationStack {
@@ -79,7 +91,7 @@ struct HardwareView: View {
                     SpecsSection()
                     processorSection
                     memorySection
-                    BatteryChargingSection()
+                    BatteryDetailSection(power: chipPower)
                     storageSection
                     screenSection
                     chipTemperatureSection
@@ -176,7 +188,7 @@ struct HardwareView: View {
         }
     }
 
-    /// 芯片温度：从 HID 温度传感器挑 CPU/GPU/SoC 相关键（电池温度在充电页，不重复）
+    /// 芯片温度：从 HID 温度传感器挑 CPU/GPU/SoC 相关键（电池温度在电池详情卡，不重复）
     private var chipSensors: [TempSensorReading] {
         (chipPower.info?.temperatureSensors ?? [])
             .filter { Self.isChipSensor($0) }
@@ -219,13 +231,38 @@ struct HardwareView: View {
                          value: String(format: "%.1f °C", hottest.value),
                          tint: .red)
             }
-            ForEach(chipSensors) { sensor in
+            if chipSensors.count > 1 {
                 GlassDivider()
-                GlassRow(icon: "thermometer.medium",
-                         title: Self.chipLabel(sensor),
-                         value: String(format: "%.1f °C", sensor.value),
-                         tint: sensor.value >= 45 ? .red
-                             : (sensor.value >= 38 ? .orange : .green))
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        showAllChipSensors.toggle()
+                    }
+                } label: {
+                    HStack {
+                        Text(showAllChipSensors
+                             ? "收起全部传感器"
+                             : "展开全部传感器（\(chipSensors.count) 个）")
+                            .font(.system(size: 15, weight: .medium))
+                        Spacer()
+                        Image(systemName: showAllChipSensors
+                              ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 13, weight: .semibold))
+                    }
+                    .frame(minHeight: 36)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(DS.accent)
+            }
+            if showAllChipSensors {
+                ForEach(chipSensors) { sensor in
+                    GlassDivider()
+                    GlassRow(icon: "thermometer.medium",
+                             title: Self.chipLabel(sensor),
+                             value: String(format: "%.1f °C", sensor.value),
+                             tint: sensor.value >= 45 ? .red
+                                 : (sensor.value >= 38 ? .orange : .green))
+                }
             }
         }
     }

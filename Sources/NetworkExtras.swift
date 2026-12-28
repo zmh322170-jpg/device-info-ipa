@@ -1,6 +1,5 @@
 import SwiftUI
 import Network
-import NetworkExtension
 import Darwin
 
 // MARK: - 全球网测速
@@ -253,79 +252,6 @@ struct SpeedTestSection: View {
     }
 }
 
-// MARK: - WiFi 名称与信号
-
-final class WiFiInfoManager: ObservableObject {
-    @Published var ssid: String?
-    @Published var signalStrength: Double? // 0~1
-    @Published var statusText = "未读取"
-    @Published var loading = false
-
-    func fetch() {
-        guard !loading else { return }
-        loading = true
-        statusText = "读取中…"
-        NEHotspotNetwork.fetchCurrent { [weak self] network in
-            DispatchQueue.main.async {
-                guard let self else { return }
-                self.loading = false
-                if let network {
-                    self.ssid = network.ssid
-                    self.signalStrength = network.signalStrength
-                    self.statusText = "已读取"
-                } else {
-                    self.ssid = nil
-                    self.signalStrength = nil
-                    self.statusText = "读不到（需定位权限且已连 Wi-Fi）"
-                }
-            }
-        }
-    }
-}
-
-struct WiFiSignalSection: View {
-    @StateObject private var wifi = WiFiInfoManager()
-
-    var body: some View {
-        GlassSection(title: "WiFi 与信号", icon: "wifi", tint: .teal,
-                     footer: "WiFi 名称需定位权限才能读取；信号强度为系统给的相对值。蜂窝信号格数 iOS 不公开，只能显示制式。") {
-            if let ssid = wifi.ssid {
-                GlassRow(icon: "wifi", title: "WiFi 名称", value: ssid, tint: .teal)
-                if let signal = wifi.signalStrength {
-                    GlassDivider()
-                    BarGauge(label: "WiFi 信号",
-                             valueText: "\(Int((signal * 100).rounded()))% · \(signalLevel(signal))",
-                             fraction: signal,
-                             tint: signal < 0.3 ? .red : (signal < 0.6 ? .orange : .green))
-                }
-            } else {
-                GlassRow(icon: "wifi.slash", title: "状态", value: wifi.statusText, tint: .gray)
-            }
-            if DeviceInfo.radioTechText != "未知" {
-                GlassDivider()
-                GlassRow(icon: "cellularbars", title: "蜂窝制式", value: DeviceInfo.radioTechText, tint: .blue)
-            }
-            Button { wifi.fetch() } label: {
-                Label(wifi.loading ? "读取中…" : "读取 WiFi 名称", systemImage: "wifi")
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 5)
-            }
-            .buttonStyle(.glassProminent).tint(.blue)
-            .disabled(wifi.loading)
-            .padding(.top, 4)
-        }
-    }
-
-    private func signalLevel(_ signal: Double) -> String {
-        switch signal {
-        case ..<0.3: return "弱"
-        case ..<0.6: return "中"
-        case ..<0.85: return "强"
-        default: return "极强"
-        }
-    }
-}
-
 // MARK: - DNS 查询与端口检测
 
 final class DNSPortTool: ObservableObject {
@@ -435,6 +361,11 @@ struct DNSPortSection: View {
 
     var body: some View {
         GlassSection(title: "DNS 与端口", icon: "magnifyingglass", tint: .purple) {
+            ForEach(NetworkDetail.dnsServers(), id: \.self) { server in
+                GlassRow(icon: "server.rack", title: "当前 DNS 服务器",
+                         value: server, tint: .purple)
+            }
+            if !NetworkDetail.dnsServers().isEmpty { GlassDivider() }
             HStack(spacing: 8) {
                 TextField("域名，如 www.baidu.com", text: $dnsHost)
                     .padding(.horizontal, 11).padding(.vertical, 9)
@@ -511,27 +442,98 @@ enum TrafficStats {
     }
 }
 
+/// 实时上下行速度：每秒采样接口累计字节做差分（真读数，不估算）
+final class RealtimeTrafficManager: ObservableObject {
+    @Published var downloadText: String?
+    @Published var uploadText: String?
+
+    private var timer: Timer?
+    private var previous: (received: UInt64, sent: UInt64, date: Date)?
+
+    func start() {
+        guard timer == nil else { return }
+        sample()
+        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            self?.sample()
+        }
+    }
+
+    func stop() {
+        timer?.invalidate()
+        timer = nil
+        previous = nil
+    }
+
+    private func totals() -> (received: UInt64, sent: UInt64)? {
+        var received: UInt64 = 0
+        var sent: UInt64 = 0
+        var found = false
+        for name in ["en0", "pdp_ip0", "pdp_ip1", "pdp_ip2", "pdp_ip3"] {
+            if let traffic = TrafficStats.traffic(interface: name) {
+                received += traffic.received
+                sent += traffic.sent
+                found = true
+            }
+        }
+        return found ? (received, sent) : nil
+    }
+
+    private func sample() {
+        guard let now = totals() else { return }
+        let date = Date()
+        if let previous {
+            let seconds = date.timeIntervalSince(previous.date)
+            if seconds > 0.2 {
+                let down = now.received >= previous.received
+                    ? Double(now.received - previous.received) / seconds : 0
+                let up = now.sent >= previous.sent
+                    ? Double(now.sent - previous.sent) / seconds : 0
+                downloadText = Self.speedText(down)
+                uploadText = Self.speedText(up)
+            }
+        }
+        previous = (now.received, now.sent, date)
+    }
+
+    private static func speedText(_ bytesPerSecond: Double) -> String {
+        if bytesPerSecond >= 1_000_000 {
+            return String(format: "%.1f MB/s", bytesPerSecond / 1_000_000)
+        }
+        if bytesPerSecond >= 1_000 {
+            return String(format: "%.0f KB/s", bytesPerSecond / 1_000)
+        }
+        return String(format: "%.0f B/s", bytesPerSecond)
+    }
+}
+
 struct TrafficSection: View {
+    @StateObject private var realtime = RealtimeTrafficManager()
     @State private var refreshID = UUID()
 
     var body: some View {
         GlassSection(title: "流量统计", icon: "arrow.up.arrow.down", tint: .indigo,
-                     footer: "本次开机以来累计流量，重启清零。") {
+                     footer: "实时速度每秒采样接口字节差分；累计为本次开机以来流量，重启清零。") {
+            HStack(spacing: 10) {
+                MetricTile(icon: "arrow.down.circle", label: "实时下载",
+                           value: realtime.downloadText ?? "采样中…", tint: .green)
+                MetricTile(icon: "arrow.up.circle", label: "实时上传",
+                           value: realtime.uploadText ?? "采样中…", tint: .orange)
+            }
             let wifi = TrafficStats.traffic(interface: "en0")
-            let cell = TrafficStats.traffic(interface: "pdp_ip0")
+            let cell = Self.cellularTraffic()
             if let wifi {
                 HStack(spacing: 10) {
-                    MetricTile(icon: "arrow.down.circle", label: "WiFi 下载",
+                    MetricTile(icon: "arrow.down.circle", label: "WiFi 累计下载",
                                value: TrafficStats.format(wifi.received), tint: .teal)
-                    MetricTile(icon: "arrow.up.circle", label: "WiFi 上传",
+                    MetricTile(icon: "arrow.up.circle", label: "WiFi 累计上传",
                                value: TrafficStats.format(wifi.sent), tint: .blue)
                 }
             }
             if let cell {
                 HStack(spacing: 10) {
-                    MetricTile(icon: "arrow.down.circle", label: "蜂窝下载",
+                    MetricTile(icon: "arrow.down.circle", label: "蜂窝累计下载",
                                value: TrafficStats.format(cell.received), tint: .indigo)
-                    MetricTile(icon: "arrow.up.circle", label: "蜂窝上传",
+                    MetricTile(icon: "arrow.up.circle", label: "蜂窝累计上传",
                                value: TrafficStats.format(cell.sent), tint: .purple)
                 }
             }
@@ -539,7 +541,7 @@ struct TrafficSection: View {
                 GlassRow(icon: "arrow.up.arrow.down", title: "状态", value: "读不到流量数据", tint: .gray)
             }
             Button { refreshID = UUID() } label: {
-                Label("刷新流量", systemImage: "arrow.clockwise")
+                Label("刷新累计流量", systemImage: "arrow.clockwise")
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 5)
             }
@@ -547,5 +549,19 @@ struct TrafficSection: View {
             .padding(.top, 4)
         }
         .id(refreshID)
+        .onAppear { realtime.start() }
+        .onDisappear { realtime.stop() }
+    }
+
+    private static func cellularTraffic() -> TrafficStats.InterfaceTraffic? {
+        var total: TrafficStats.InterfaceTraffic?
+        for name in ["pdp_ip0", "pdp_ip1", "pdp_ip2", "pdp_ip3"] {
+            if let traffic = TrafficStats.traffic(interface: name) {
+                if total == nil { total = TrafficStats.InterfaceTraffic() }
+                total?.received += traffic.received
+                total?.sent += traffic.sent
+            }
+        }
+        return total
     }
 }

@@ -222,176 +222,11 @@ final class PublicIPManager: ObservableObject {
     ]
 }
 
-// MARK: - 局域网扫描
-
-final class LANScanner: ObservableObject {
-    @Published var devices: [String] = []
-    @Published var scanning = false
-    @Published var progress: Double = 0
-    @Published var statusText = "未扫描"
-
-    private let lock = NSLock()
-    private var cancelled = false
-    private var finishedCount = 0
-
-    func start() {
-        guard !scanning else { return }
-        guard let wifiIP = DeviceInfo.ipAddress(interface: "en0") else {
-            statusText = "未连接 Wi-Fi，无法扫描"
-            return
-        }
-        let parts = wifiIP.split(separator: ".")
-        guard parts.count == 4 else {
-            statusText = "本机 IP 异常，无法扫描"
-            return
-        }
-        let prefix = parts[0...2].joined(separator: ".")
-        devices = []
-        progress = 0
-        finishedCount = 0
-        lock.lock()
-        cancelled = false
-        lock.unlock()
-        scanning = true
-        statusText = "扫描 \(prefix).1-254 中…"
-
-        // 并发上限 32，避免连接数爆炸
-        let semaphore = DispatchSemaphore(value: 32)
-        let group = DispatchGroup()
-        let queue = DispatchQueue(label: "deviceinfo.lanscan",
-                                  attributes: .concurrent)
-
-        for host in 1...254 {
-            let ip = "\(prefix).\(host)"
-            if ip == wifiIP {
-                noteFinished(total: 254)
-                continue
-            }
-            group.enter()
-            queue.async { [weak self] in
-                semaphore.wait()
-                defer {
-                    semaphore.signal()
-                    group.leave()
-                }
-                guard let self, !self.isCancelled else {
-                    self?.noteFinished(total: 254)
-                    return
-                }
-                self.probe(ip: ip) { alive in
-                    if alive {
-                        DispatchQueue.main.async {
-                            if !self.devices.contains(ip) {
-                                self.devices.append(ip)
-                                self.devices.sort {
-                                    (Int($0.split(separator: ".").last ?? "0") ?? 0)
-                                        < (Int($1.split(separator: ".").last ?? "0") ?? 0)
-                                }
-                            }
-                        }
-                    }
-                    self.noteFinished(total: 254)
-                }
-            }
-        }
-
-        group.notify(queue: .main) { [weak self] in
-            guard let self else { return }
-            self.scanning = false
-            self.progress = 1
-            self.statusText = self.isCancelled
-                ? "已停止，发现 \(self.devices.count) 台"
-                : "扫描完成，发现 \(self.devices.count) 台（不含本机）"
-        }
-    }
-
-    func stop() {
-        lock.lock()
-        cancelled = true
-        lock.unlock()
-        statusText = "正在停止…"
-    }
-
-    private var isCancelled: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return cancelled
-    }
-
-    private func noteFinished(total: Int) {
-        lock.lock()
-        finishedCount += 1
-        let done = finishedCount
-        lock.unlock()
-        DispatchQueue.main.async { [weak self] in
-            self?.progress = Double(done) / Double(total)
-        }
-    }
-
-    /// 依次试常用端口：连上或被拒绝（RST）都说明主机在线；全部超时算不在线
-    private func probe(ip: String, completion: @escaping (Bool) -> Void) {
-        probePort(ip: ip, ports: [80, 443, 22, 53], index: 0, completion: completion)
-    }
-
-    private func probePort(ip: String, ports: [UInt16], index: Int,
-                           completion: @escaping (Bool) -> Void) {
-        if isCancelled || index >= ports.count {
-            completion(false)
-            return
-        }
-        guard let port = NWEndpoint.Port(rawValue: ports[index]) else {
-            completion(false)
-            return
-        }
-        let connection = NWConnection(host: NWEndpoint.Host(ip),
-                                      port: port, using: .tcp)
-        let queue = DispatchQueue(label: "deviceinfo.probe")
-        var done = false
-        let finish: (Bool) -> Void = { [weak self] alive in
-            queue.async {
-                guard !done else { return }
-                done = true
-                connection.cancel()
-                if alive {
-                    completion(true)
-                } else {
-                    self?.probePort(ip: ip, ports: ports,
-                                    index: index + 1, completion: completion)
-                }
-            }
-        }
-        connection.stateUpdateHandler = { state in
-            switch state {
-            case .ready:
-                finish(true)
-            case .failed(let error):
-                // 连接被拒绝说明主机在线只是端口没开
-                if case .posix(let code) = error, code == .ECONNREFUSED {
-                    finish(true)
-                } else {
-                    finish(false)
-                }
-            case .waiting(let error):
-                if case .posix(let code) = error, code == .ECONNREFUSED {
-                    finish(true)
-                }
-            default:
-                break
-            }
-        }
-        connection.start(queue: queue)
-        queue.asyncAfter(deadline: .now() + 0.45) {
-            finish(false)
-        }
-    }
-}
-
 // MARK: - 网络页签
 
 struct NetworkView: View {
     @StateObject private var network = NetworkMonitor()
     @StateObject private var publicIP = PublicIPManager()
-    @StateObject private var scanner = LANScanner()
 
     var body: some View {
         NavigationStack {
@@ -399,13 +234,12 @@ struct NetworkView: View {
                 LazyVStack(spacing: DS.cardSpacing) {
                     connectionHero
                     connectionSection
-                    NetworkDetailSection()
-                    WiFiSignalSection()
+                    WiFiDetailSection(network: network)
+                    SIMDetailSection()
                     publicIPSection
                     SpeedTestSection()
                     DNSPortSection()
                     TrafficSection()
-                    lanSection
                 }
                 .padding(.horizontal, DS.pagePadding)
                 .padding(.vertical, 8)
@@ -413,7 +247,6 @@ struct NetworkView: View {
             .glassPageBackground()
             .navigationTitle("网络")
         }
-        .onDisappear { scanner.stop() }
     }
 
     private var connectionHero: some View {
@@ -447,19 +280,16 @@ struct NetworkView: View {
     }
 
     private var connectionSection: some View {
-        GlassSection(title: "连接", icon: "wifi", tint: .blue) {
+        GlassSection(title: "当前连接", icon: "wifi", tint: .blue) {
             GlassRow(icon: "wifi", title: "连接类型", value: network.connectionText, tint: .blue)
-            if let wifiIP = DeviceInfo.ipAddress(interface: "en0") {
-                GlassDivider()
-                GlassRow(icon: "network", title: "Wi-Fi IP", value: wifiIP, tint: .teal)
-            }
-            if let cellIP = DeviceInfo.ipAddress(interface: "pdp_ip0") {
-                GlassDivider()
-                GlassRow(icon: "antenna.radiowaves.left.and.right", title: "蜂窝 IP", value: cellIP, tint: .indigo)
-            }
             if DeviceInfo.radioTechText != "未知" {
                 GlassDivider()
                 GlassRow(icon: "cellularbars", title: "蜂窝网络", value: DeviceInfo.radioTechText, tint: .blue)
+            }
+            if let vpnIP = NetworkDetail.ipv4Addresses()
+                .first(where: { $0.label == "VPN IP" })?.address {
+                GlassDivider()
+                GlassRow(icon: "lock.shield", title: "VPN IP", value: vpnIP, tint: .purple)
             }
             if network.isExpensive {
                 GlassDivider()
@@ -501,41 +331,6 @@ struct NetworkView: View {
             .tint(.blue)
             .disabled(publicIP.loading)
             .padding(.top, 4)
-        }
-    }
-
-    private var lanSection: some View {
-        GlassSection(title: "局域网扫描", icon: "radar", tint: .teal,
-                     footer: "扫描同网段 1-254 地址的常用端口。首次扫描需允许「本地网络」权限。只开特定端口或防火墙严格的设备可能扫不到，结果不含本机。") {
-            if let wifiIP = DeviceInfo.ipAddress(interface: "en0") {
-                GlassRow(icon: "wifi", title: "本机 Wi-Fi IP", value: wifiIP, tint: .blue)
-                GlassDivider()
-            }
-            GlassRow(icon: "antenna.radiowaves.left.and.right", title: "状态", value: scanner.statusText, tint: .teal)
-            if scanner.scanning {
-                BarGauge(label: "扫描进度",
-                         valueText: "\(Int(scanner.progress * 100))%",
-                         fraction: scanner.progress, tint: .blue)
-                Button(role: .destructive) { scanner.stop() } label: {
-                    Label("停止扫描", systemImage: "stop.circle")
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 5)
-                }
-                .buttonStyle(.glass)
-                .tint(.red)
-            } else {
-                Button { scanner.start() } label: {
-                    Label("扫描局域网设备", systemImage: "radar")
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 5)
-                }
-                .buttonStyle(.glassProminent)
-                .tint(.blue)
-            }
-            ForEach(scanner.devices, id: \.self) { ip in
-                GlassDivider()
-                GlassRow(icon: "desktopcomputer", title: ip, value: "在线", tint: .green)
-            }
         }
     }
 }
