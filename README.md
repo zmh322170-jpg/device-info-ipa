@@ -44,3 +44,4 @@ brew install xcodegen
 xcodegen generate
 open DeviceInfo.xcodeproj
 ```
+
