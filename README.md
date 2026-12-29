@@ -46,3 +46,5 @@ open DeviceInfo.xcodeproj
 ```
 
 
+
+<!-- build v4.1 2026-12-29 -->
